@@ -61,12 +61,36 @@ def average(cells, name, part=""):
     return tuple(mean([mean([(r[part] if part else r)[k] for r in cells[name, h].values()]) for h in HORIZONS[name]]) for k in ("mse", "mae"))
 
 
+def variants(runs, own, name, only, horizon):
+    """errors of the full model and their change when a part is removed; variants that were not run on all of the data sets are left out"""
+    keys = sorted((key for key in own if (not only or key[0] in only) and (horizon is None or key[1] == HORIZONS[key[0]][horizon])
+                   and any(key in cells for model, cells in runs.items() if model != name)),
+                  key=lambda key: (list(HORIZONS).index(key[0]), key[1]))
+    table = [["", *(f"{data}-{h}" for data, h in keys), "mean"]]
+    for model, cells in runs.items():
+        seeds = [sorted(set(own[key]) & set(cells.get(key, {}))) for key in keys]
+        if not all(seeds):
+            continue
+        a, b = ([[mean([c[key][s][k] for s in some]) for k in ("mse", "mae")] for key, some in zip(keys, seeds)] for c in (cells, own))
+        change = [[u / v for u, v in zip(*pair)] for pair in zip(a, b)]
+        change.append([math.exp(mean([math.log(v) for v in c])) for c in zip(*change)])                 # geometric mean
+        table.append([model] + (["{:.3f} / {:.3f}".format(*v) for v in a] + [""] if model == name else
+                                ["{:+.1f} % / {:+.1f} %".format(*(100 * (v - 1) for v in c)) for c in change]))
+    if len(table) < len(keys):                                           # more data sets than variants: one row per data set
+        table = list(zip(*table))
+    print("| " + " | ".join(table[0]) + " |\n|" + "---|" * len(table[0]))
+    for row in table[1:]:
+        print("| " + " | ".join(row) + " |")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("files", nargs="+")
     parser.add_argument("--part", choices=("start", "trained"), default="", help="closed form or trained model for every task, whichever was kept")
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--variants", action="store_true")
+    parser.add_argument("--data", nargs="+", default=[], help="with --variants: only these data sets")
+    parser.add_argument("--horizon", type=int, help="with --variants: only this horizon, 0: the shortest, 3: the longest")
     parser.add_argument("--found", action="store_true")
     parser.add_argument("--model", default="T-Mamba")
     args = parser.parse_args()
@@ -83,21 +107,7 @@ def main():
             kept = sum(r["epoch"] > 0 for r in group)
             print(f"| {name} | {h} | " + " | ".join(cell) + f" | {'trained' if kept == len(group) else 'closed form' if not kept else 'both'} | {len(group)} |")
     elif args.variants:
-        keys = [key for key in own if any(key in cells for model, cells in runs.items() if model != args.model)]
-        print("| variant | " + " | ".join(f"{name}-{h}" for name, h in keys) + " | mean |\n|" + "---|" * (len(keys) + 2))
-        for model, cells in runs.items():
-            row = [model]
-            change = []
-            for key in keys:
-                both = sorted(set(own[key]) & set(cells.get(key, {})))
-                if not both:
-                    row.append("")
-                    continue
-                a, b = ([mean([c[key][s][k] for s in both]) for k in ("mse", "mae")] for c in (cells, own))
-                change.append([100 * (u / v - 1) for u, v in zip(a, b)])
-                row.append(f"{a[0]:.3f} / {a[1]:.3f}" if model == args.model else "{:+.1f} % / {:+.1f} %".format(*change[-1]))
-            row.append("" if model == args.model or not change else "{:+.1f} % / {:+.1f} %".format(*map(mean, zip(*change))))
-            print("| " + " | ".join(row) + " |")
+        variants(runs, own, args.model, args.data, args.horizon)
     else:
         print("| MSE / MAE | " + args.model + " | " + " | ".join(PUBLISHED) + " |\n|" + "---|" * (len(PUBLISHED) + 2))
         ratio = {k: [] for k in PUBLISHED}

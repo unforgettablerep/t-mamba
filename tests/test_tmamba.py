@@ -264,6 +264,19 @@ def test_model():
     assert not missing, missing
 
 
+def test_constant_window():
+    """A sensor that shows the same value for the whole window has an innovation of exactly 0: forecast and gradients stay finite."""
+    d = leaders(3000)
+    torch.manual_seed(0)
+    model = TMamba(96, 48, 4, 24, calendar=False).identify(d[:2400], torch.arange(2400))
+    assert model.leadlag.shifted.any()                                   # delays are selected by correlations with the window
+    x = d[2400:2496][None].repeat(2, 1, 1)
+    x[0, :, :3] = 0.5
+    y = model(x, torch.tensor([2400, 2400]))
+    y.square().mean().backward()
+    assert torch.isfinite(y).all() and all(torch.isfinite(p.grad).all() for p in model.parameters())
+
+
 if __name__ == "__main__":
     for name, test in list(globals().items()):
         if name.startswith("test_"):

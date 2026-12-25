@@ -83,7 +83,7 @@ class LeadLag(nn.Module):
         """[B, L, N] -> correlation of the followers n with their leaders `lag` steps earlier [B, n, K, max_lag + 1]"""
         size = z.shape[1] + self.max_lag
         weight = torch.exp(torch.arange(1 - z.shape[1], 1, device=z.device) / self.memory)[:, None]
-        power = (weight * z.square()).sum(1).sqrt() + 1e-4               # [B, N]
+        power = (weight * z.square()).sum(1).clamp(min=1e-20).sqrt() + 1e-4      # [B, N], a constant window has no gradient
         follower, leader = (torch.fft.rfft(v.transpose(1, 2), n=size) for v in (weight * z, z))
         c = torch.fft.irfft(follower[:, n, None] * leader[:, self.leader[n]].conj(), n=size)[..., : self.max_lag + 1]
         return c / (power[:, n, None] * power[:, self.leader[n]])[..., None]
