@@ -1,0 +1,50 @@
+{"model": "T-Mamba", "data": "fixed", "seed": 0, "mse": 0.4935}
+{"model": "no selected delays", "data": "fixed", "seed": 0, "mse": 0.4944}
+{"model": "exchange only", "data": "fixed", "seed": 0, "mse": 0.7239}
+{"model": "no relations", "data": "fixed", "seed": 0, "mse": 0.9179}
+{"model": "best possible", "data": "fixed", "seed": 0, "mse": 0.4525}
+{"model": "T-Mamba", "data": "drift", "seed": 0, "mse": 0.4274}
+{"model": "no selected delays", "data": "drift", "seed": 0, "mse": 0.7532}
+{"model": "exchange only", "data": "drift", "seed": 0, "mse": 0.8642}
+{"model": "no relations", "data": "drift", "seed": 0, "mse": 0.9295}
+{"model": "best possible", "data": "drift", "seed": 0, "mse": 0.3178}
+{"model": "T-Mamba", "data": "fixed", "seed": 1, "mse": 0.4456}
+{"model": "no selected delays", "data": "fixed", "seed": 1, "mse": 0.4667}
+{"model": "exchange only", "data": "fixed", "seed": 1, "mse": 0.679}
+{"model": "no relations", "data": "fixed", "seed": 1, "mse": 0.8087}
+{"model": "best possible", "data": "fixed", "seed": 1, "mse": 0.4012}
+{"model": "T-Mamba", "data": "drift", "seed": 1, "mse": 0.5249}
+{"model": "no selected delays", "data": "drift", "seed": 1, "mse": 0.6523}
+{"model": "exchange only", "data": "drift", "seed": 1, "mse": 0.7244}
+{"model": "no relations", "data": "drift", "seed": 1, "mse": 0.8185}
+{"model": "best possible", "data": "drift", "seed": 1, "mse": 0.4702}
+{"model": "T-Mamba", "data": "fixed", "seed": 2, "mse": 0.4696}
+{"model": "no selected delays", "data": "fixed", "seed": 2, "mse": 0.4871}
+{"model": "exchange only", "data": "fixed", "seed": 2, "mse": 0.6893}
+{"model": "no relations", "data": "fixed", "seed": 2, "mse": 0.9043}
+{"model": "best possible", "data": "fixed", "seed": 2, "mse": 0.435}
+{"model": "T-Mamba", "data": "drift", "seed": 2, "mse": 0.4198}
+{"model": "no selected delays", "data": "drift", "seed": 2, "mse": 0.5964}
+{"model": "exchange only", "data": "drift", "seed": 2, "mse": 0.6469}
+{"model": "no relations", "data": "drift", "seed": 2, "mse": 0.8963}
+{"model": "best possible", "data": "drift", "seed": 2, "mse": 0.3157}
+{"model": "T-Mamba", "data": "fixed", "seed": 3, "mse": 0.4813}
+{"model": "no selected delays", "data": "fixed", "seed": 3, "mse": 0.518}
+{"model": "exchange only", "data": "fixed", "seed": 3, "mse": 0.7628}
+{"model": "no relations", "data": "fixed", "seed": 3, "mse": 0.9016}
+{"model": "best possible", "data": "fixed", "seed": 3, "mse": 0.4501}
+{"model": "T-Mamba", "data": "drift", "seed": 3, "mse": 0.4147}
+{"model": "no selected delays", "data": "drift", "seed": 3, "mse": 0.6775}
+{"model": "exchange only", "data": "drift", "seed": 3, "mse": 0.7369}
+{"model": "no relations", "data": "drift", "seed": 3, "mse": 0.8919}
+{"model": "best possible", "data": "drift", "seed": 3, "mse": 0.3509}
+{"model": "T-Mamba", "data": "fixed", "seed": 4, "mse": 0.3348}
+{"model": "no selected delays", "data": "fixed", "seed": 4, "mse": 0.3764}
+{"model": "exchange only", "data": "fixed", "seed": 4, "mse": 0.5668}
+{"model": "no relations", "data": "fixed", "seed": 4, "mse": 0.8311}
+{"model": "best possible", "data": "fixed", "seed": 4, "mse": 0.302}
+{"model": "T-Mamba", "data": "drift", "seed": 4, "mse": 0.5369}
+{"model": "no selected delays", "data": "drift", "seed": 4, "mse": 0.6652}
+{"model": "exchange only", "data": "drift", "seed": 4, "mse": 0.7167}
+{"model": "no relations", "data": "drift", "seed": 4, "mse": 0.7578}
+{"model": "best possible", "data": "drift", "seed": 4, "mse": 0.4727}

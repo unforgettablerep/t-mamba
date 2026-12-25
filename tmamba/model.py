@@ -117,7 +117,7 @@ class TMamba(nn.Module):
         whose level returns, the strengths of the priors of the free response, and how many variates are driven by own states, by
         leaders and by delayed leaders"""
         out = dict(calendar=round(self.carried.calendar[-1].var(0, unbiased=False).mean().item(), 3),
-                   returns=int((self.carried.rate > 0).sum()), prior=self.response.prior)
+                   returns=int((self.carried.rate > 0).sum()), prior=[float(f"{v:.4g}") for v in self.response.prior.tolist()])
         if self.leadlag is not None:
             out.update(own=int(self.leadlag.driven[:, 0].sum()), led=int(self.leadlag.driven[:, 1].sum()))
             if self.leadlag.delay:

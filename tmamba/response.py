@@ -18,7 +18,8 @@ class Response(nn.Module):
         super().__init__()
         self.saturation, self.rank, self.n_in = saturation, rank, 2 * seq_len + 1
         self.constant = nn.Parameter(torch.zeros(pred_len, self.n_in))
-        self.register_buffer("ridge", torch.zeros(2))                    # penalties of the two parts, per window and variate
+        self.register_buffer("prior", torch.zeros(2 if rank else 1))     # strengths of the priors of the two parts, see PRIORS
+        self.register_buffer("ridge", torch.zeros(2))                    # the penalties that follow, per window and variate
         self.register_buffer("scale", torch.ones(pred_len))              # typical size of the error of every step
         if rank:
             self.read = nn.Parameter(torch.zeros(pred_len, rank))
@@ -70,14 +71,15 @@ class Response(nn.Module):
             fits = [lambda m, prior=prior: fit(m, *known, prior) for prior in PRIORS]
             return PRIORS[simplest(cross_validate(fits, error, moments))]
 
-        self.prior = [best(constant)]
+        priors = [best(constant)]
         if self.rank:
-            self.prior.append(best(moments, *self.prior))
+            priors.append(best(moments, *priors))
+        self.prior.copy_(torch.tensor(priors))
         gram, load = [m.sum(0) for m in (moments if self.rank else constant)]
-        weight = fit([gram, load], *self.prior).T                        # [H, (1 + C) F]
+        weight = fit([gram, load], *priors).T                            # [H, (1 + C) F]
         self.constant.copy_(weight[:, :f])
         energy, count = energy.sum(0), count.sum()
-        self.ridge[: len(self.prior)] = gram.diagonal()[: f // 2].mean() / count * torch.tensor(self.prior)
+        self.ridge[: len(priors)] = gram.diagonal()[: f // 2].mean() / count * self.prior
         self.scale.copy_(0.8 * ((energy + ((weight @ gram - 2 * load.T) * weight).sum(1)) / count).clamp(min=1e-6).sqrt())
         if self.rank:
             u, d, v = torch.linalg.svd(weight[:, f:], full_matrices=False)
