@@ -13,7 +13,7 @@ from tmamba.data import Series
 from tmamba.identification import cross_validate, significant
 from tmamba.leadlag import Exchange, LeadLag, change, regress
 from tmamba.response import Response
-from tmamba.train import evaluate, fit, improves
+from tmamba.train import evaluate, fit
 
 
 def test_kernel():
@@ -75,6 +75,9 @@ def test_level():
     assert (y[0, -1, 1] - level[1]).abs() < 0.05 and z[0, :, 1].mean().abs() < 1e-5                    # stays: no information
     assert (y[0, -1, 0] - level[0]).abs() > 0.3 * level[0].abs() and z[0, :, 0].mean().abs() > 0.3 * level[0].abs()
     assert state.relax[0, 0] > 0.9 and state.relax[-1, 0] == 0 and (state.relax[:, 1] == 1).all()
+
+
+SMALL = dict(n_day=1, n_week=1)                                          # a coarse clock: the regressions of the tests take seconds
 
 
 def leaders(n=4000, lags=(0, 5, 17)):
@@ -210,15 +213,56 @@ def test_cross_validation():
     assert seen.tolist() == [[1, 111100], [100, 110001], [10000, 111]], seen
 
 
-def test_acceptance():
-    """Training replaces the closed form only if it is better by more than two standard errors over blocks that do not overlap."""
-    torch.manual_seed(0)
-    start = 1 + 0.3 * torch.randn(600)
-    assert improves(start - 0.1 + 0.05 * torch.randn(600), start, 5)
-    assert not improves(start - 0.1, start, 1)                           # one block: no way to tell
-    assert not improves(start - torch.linspace(-0.2, 0.3, 600), start, 5) and not improves(start + 0.1, start, 5)
+def test_significance():
+    """A part is accepted only if it lowers the error by more than two standard errors over the blocks."""
     gain = torch.stack([torch.tensor([-1.0, -1.1, -0.9]), torch.tensor([-1.0, 1.0, -0.6])], 1)
-    assert significant(gain).tolist() == [True, False]
+    assert significant(gain).tolist() == [True, False] and not significant(gain[:1]).any()             # one block: no way to tell
+
+
+class Fixed(torch.nn.Module):
+    """a stream that forecasts the truth plus an error of its own"""
+
+    def __init__(self, error):
+        super().__init__()
+        self.error = error
+
+    def forward(self, x, t0, sign=None):
+        return x[:, -48:] + self.error[t0]
+
+
+def test_belief():
+    """Two streams with independent errors: the belief follows from their variances, and variates differ only if the blocks agree on it."""
+    torch.manual_seed(0)
+    size = torch.tensor([[1.0, 1.0, 1.0, 1.0], [1.0, 1.0, 1.0, 3.0]])    # error of the second stream of variate 3: three times as large
+    for sizes, expected in ((torch.ones(2, 4), (0.5, 0.5)), (size, (0.5, 0.9)), (size.flip(0), (0.5, 0.1))):
+        model = TMamba(96, 48, 4, 24)
+        model.streams = torch.nn.ModuleList(Fixed(torch.randn(400, 48, 4) * s) for s in sizes)
+        x, t = torch.randn(400, 96, 4), torch.arange(400)
+        model.weigh([[(x[k], t[k], x[k, -48:])] for k in t.chunk(5)])
+        assert (model.belief[:3] - expected[0]).abs().max() < 0.03 and abs(model.belief[3] - expected[1]) < 0.03, model.belief
+        first, second = model(x, t, each=True)
+        assert torch.allclose(model(x, t), model.belief * first + (1 - model.belief) * second)
+    # one variate with huge errors does not decide what the others rely on
+    model.streams = torch.nn.ModuleList(Fixed(torch.randn(400, 48, 4) * s) for s in torch.tensor([[1.0, 1.0, 1.0, 90.0], [3.0, 3.0, 3.0, 30.0]]))
+    model.weigh([[(x[k], t[k], x[k, -48:])] for k in t.chunk(5)])
+    assert torch.allclose(model.belief, torch.tensor([0.9, 0.9, 0.9, 0.1]), atol=0.03), model.belief
+
+
+def test_streams():
+    """What the first stream knows and the second does not is the calendar; the closed form of a mirrored window is the mirrored forecast."""
+    d, t = leaders(3000), torch.arange(3000)
+    d[:, 3] += torch.sin(2 * math.pi * t / 24)
+    torch.manual_seed(0)
+    model = TMamba(96, 48, 4, 24, **SMALL).identify(d[:2400], t[:2400])
+    carried, reset = (stream.carried.calendar.abs().amax((0, 1)) for stream in model.streams)
+    assert carried[3] > 0.8 and (reset == 0).all(), (carried, reset)
+    x, t0 = d.unfold(0, 96, 1)[2400:2800:20].transpose(1, 2), t[2400:2800:20]
+    sign = torch.ones(len(x), 1, 1)
+    sign[::2] = -1
+    with torch.no_grad():
+        for stream in model.eval().streams:
+            assert torch.allclose(stream(x * sign, t0, sign), stream(x, t0) * sign, atol=1e-5)
+    assert [len(TMamba(96, 48, 4, 24, **one).streams) for one in (dict(carry=(True,)), dict(carry=(True, True)))] == [1, 2]
 
 
 def test_fit():
@@ -227,14 +271,16 @@ def test_fit():
     for test_part in (d[1920:], torch.randn(480, 4)):
         data = Series(torch.cat([d[:1920], test_part]).numpy(), np.arange(2400), 24, 96, 48, (1680, 1920, 2400))
         torch.manual_seed(0)
-        model = TMamba(96, 48, 4, 24)
+        model = TMamba(96, 48, 4, 24, **SMALL)
         result = fit(model, data, epochs=2, steps=20, verbose=False)
-        kept = result["trained" if result["epoch"] else "start"]
-        mse, mae = evaluate(model, data, "test").mean(1).tolist()
-        assert abs(mse - kept["mse"]) < 1e-3 and abs(mae - kept["mae"]) < 1e-3 and kept["val_mae"] == result["val_mae"], result
+        for part, told in (("test", result), ("val", result["val"])):
+            mse, mae = evaluate(model, data, part)[:, 0].mean(1).tolist()
+            assert abs(mse - told["mse"]) < 1e-3 and abs(mae - told["mae"]) < 1e-3, (part, mse, mae, told)
         runs.append((result, model.state_dict()))
     assert all(torch.equal(v, runs[1][1][k]) for k, v in runs[0][1].items())
-    assert runs[0][0]["val_mae"] == runs[1][0]["val_mae"] and runs[0][0]["mae"] != runs[1][0]["mae"]
+    assert runs[0][0]["val"] == runs[1][0]["val"] and runs[0][0]["mae"] != runs[1][0]["mae"]
+    assert runs[0][0]["mirrored"] == 0.5                                 # room for 47 windows that do not overlap: as many mirrored ones
+    assert fit(model, data, epochs=1, steps=1, mirror=5, verbose=False)["mirrored"] == 0.097
 
 
 def test_model():
@@ -242,19 +288,22 @@ def test_model():
     d = leaders(3000)
     t = torch.arange(3000)
     torch.manual_seed(0)
-    model = TMamba(96, 48, 4, 24).identify(d[:2400], t[:2400])
+    model = TMamba(96, 48, 4, 24, **SMALL).identify(d[:2400], t[:2400])
     x, t0 = d.unfold(0, 96, 1)[2400:2800:20].transpose(1, 2), t[2400:2800:20]
     y = d.unfold(0, 48, 1)[2496:2896:20].transpose(1, 2)
     model.eval()
     with torch.no_grad():
-        model.selective = False
+        for stream in model.streams:
+            stream.selective = False
         plain = model(x, t0)
-        model.selective = True
+        for stream in model.streams:
+            stream.selective = True
         assert torch.equal(plain, model(x, t0))
         known = (plain - y)[:, :5, 1:3].square().mean() / y.square().mean()                             # the leader has shown them
         assert known < 0.2, known
-        for p in model.selection.parameters():
-            p.add_(0.1 * torch.randn_like(p))
+        for stream in model.streams:
+            for p in stream.selection.parameters():
+                p.add_(0.1 * torch.randn_like(p))
         keep, mamba3.KERNEL = mamba3.KERNEL, None
         closed = model(x, t0)
         mamba3.KERNEL = keep
@@ -268,8 +317,8 @@ def test_constant_window():
     """A sensor that shows the same value for the whole window has an innovation of exactly 0: forecast and gradients stay finite."""
     d = leaders(3000)
     torch.manual_seed(0)
-    model = TMamba(96, 48, 4, 24, calendar=False).identify(d[:2400], torch.arange(2400))
-    assert model.leadlag.shifted.any()                                   # delays are selected by correlations with the window
+    model = TMamba(96, 48, 4, 24, carry=(False,), **SMALL).identify(d[:2400], torch.arange(2400))
+    assert model.streams[0].leadlag.shifted.any()                        # delays are selected by correlations with the window
     x = d[2400:2496][None].repeat(2, 1, 1)
     x[0, :, :3] = 0.5
     y = model(x, torch.tensor([2400, 2400]))

@@ -45,7 +45,7 @@ def errors(model, data):
 def contributions(model, x, t):
     """What every station contributes to every forecast: the change of the forecast when this station shows nothing but its
     calendar, standard deviation over the windows [H, station, source]"""
-    forecast, usual = model(x, t), model.carried(x, t)[2][:, : x.shape[1]]
+    forecast, usual = model(x, t), model.streams[0].carried(x, t)[2][:, : x.shape[1]]
     out = torch.zeros(model.pred_len, x.shape[2], x.shape[2])
     for j in range(x.shape[2]):
         without = x.clone()

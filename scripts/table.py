@@ -1,10 +1,11 @@
 """Markdown tables of the results in results/*.jsonl.
 
     python scripts/table.py results/benchmark.jsonl              averages over the horizons next to published results
-    python scripts/table.py results/benchmark.jsonl --part trained    the same if the trained model is always used (start: the closed form)
-    python scripts/table.py results/benchmark.jsonl --full       every horizon, also before and after the training
+    python scripts/table.py results/benchmark.jsonl --part carried    the same for one stream alone (carried, reset) or before the training (start)
+    python scripts/table.py results/benchmark.jsonl --full       every horizon, also the closed form and every stream alone
     python scripts/table.py results/benchmark.jsonl results/ablation.jsonl --variants    change against the full model
     python scripts/table.py results/benchmark.jsonl results/noaa.jsonl --found           what the training parts contain
+    python scripts/table.py results/rolling.jsonl --rolling      errors of the folds of scripts/rolling.py
 """
 import argparse
 import collections
@@ -47,11 +48,12 @@ def load(paths):
 
 def found(cells):
     """what the training part of every data set contains, shortest horizon"""
-    print("| data | variates | calendar explains | level returns | own states | leaders | selected delays |\n|---|---|---|---|---|---|---|")
+    print("| data | variates | calendar explains | level returns | own states | leaders | selected delays | belief |\n|---|---|---|---|---|---|---|---|")
     for name in (*NAMES, "PEMS03", "PEMS07", "NOAA"):
         for r in list(cells.get((name, HORIZONS[name][0]), {}).values())[:1]:
             v = r["found"]
-            print(f"| {name} | {r['n_vars']} | {100 * v['calendar']:.0f} % | " + " | ".join(str(v[k]) for k in ("returns", "own", "led", "delayed")) + " |")
+            print(f"| {name} | {r['n_vars']} | {100 * v['calendar']:.0f} % | " + " | ".join(str(v[k]) for k in ("returns", "own", "led", "delayed"))
+                  + f" | {100 * r['belief']:.0f} % |")
 
 
 def average(cells, name, part=""):
@@ -61,13 +63,16 @@ def average(cells, name, part=""):
     return tuple(mean([mean([(r[part] if part else r)[k] for r in cells[name, h].values()]) for h in HORIZONS[name]]) for k in ("mse", "mae"))
 
 
-def variants(runs, own, name, only, horizon):
-    """errors of the full model and their change when a part is removed; variants that were not run on all of the data sets are left out"""
+def variants(runs, own, name, only, horizon, chosen=()):
+    """errors of the full model and their change when only one stream is used or a part is removed; variants that were not run on all of the
+    data sets are left out"""
+    alone = {f"{part} only": {key: {seed: dict(r, **r[part]) for seed, r in cell.items()} for key, cell in own.items()} for part in ("carried", "reset")}
     keys = sorted((key for key in own if (not only or key[0] in only) and (horizon is None or key[1] == HORIZONS[key[0]][horizon])
-                   and any(key in cells for model, cells in runs.items() if model != name)),
+                   and any(key in cells for model, cells in runs.items() if model != name and (not chosen or model in chosen))),
                   key=lambda key: (list(HORIZONS).index(key[0]), key[1]))
     table = [["", *(f"{data}-{h}" for data, h in keys), "mean"]]
-    for model, cells in runs.items():
+    others = {**alone, **{model: cells for model, cells in runs.items() if model != name}}
+    for model, cells in [(name, own), *((model, cells) for model, cells in others.items() if not chosen or model in chosen)]:
         seeds = [sorted(set(own[key]) & set(cells.get(key, {}))) for key in keys]
         if not all(seeds):
             continue
@@ -83,31 +88,54 @@ def variants(runs, own, name, only, horizon):
         print("| " + " | ".join(row) + " |")
 
 
+def rolling(paths):
+    """MSE / MAE on the later part of every fold (in brackets: on the validation part) and the geometric mean of the changes against T-Mamba"""
+    cells = collections.defaultdict(dict)
+    for path in paths:
+        with open(path) as f:
+            for r in map(json.loads, f):
+                cells[r["data"], r["pred_len"], r["fold"]][r["model"]] = r
+    names = sorted(collections.OrderedDict.fromkeys(name for cell in cells.values() for name in cell), key=lambda name: name != "T-Mamba")
+    keys = sorted((key for key in cells if len(cells[key]) == len(names)), key=lambda k: (list(HORIZONS).index(k[0]), k))
+    print("| data | H | fold | " + " | ".join(names) + " |\n|" + "---|" * (len(names) + 3))
+    for key in keys:
+        print("| " + " | ".join([*map(str, key), *("{mse:.3f} / {mae:.3f}".format(**r) + " ({mse:.3f} / {mae:.3f})".format(**r["val"])
+                                                   for r in (cells[key][name] for name in names))]) + " |")
+    for data in list(collections.OrderedDict.fromkeys(key[0] for key in keys)):
+        change = [["{:+.1f} %".format(100 * (math.exp(mean([math.log(part(cells[key][name])[k] / part(cells[key][names[0]])[k]) for key in keys if key[0] == data])) - 1))
+                   for part in (lambda r: r, lambda r: r["val"]) for k in ("mse", "mae")] for name in names[1:]]
+        print(f"| {data} | | mean | | " + " | ".join("{} / {} ({} / {})".format(*c) for c in change) + " |")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("files", nargs="+")
-    parser.add_argument("--part", choices=("start", "trained"), default="", help="closed form or trained model for every task, whichever was kept")
+    parser.add_argument("--part", choices=("start", "carried", "reset"), default="", help="the closed form, or one stream of the trained model alone")
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--variants", action="store_true")
     parser.add_argument("--data", nargs="+", default=[], help="with --variants: only these data sets")
     parser.add_argument("--horizon", type=int, help="with --variants: only this horizon, 0: the shortest, 3: the longest")
+    parser.add_argument("--only", nargs="+", default=[], help="with --variants: only these variants")
     parser.add_argument("--found", action="store_true")
+    parser.add_argument("--rolling", action="store_true")
     parser.add_argument("--model", default="T-Mamba")
     args = parser.parse_args()
+    if args.rolling:
+        return rolling(args.files)
     runs = load(args.files)
     own = runs[args.model]
     if args.found:
         found(own)
     elif args.full:
-        print("| data | H | MSE | MAE | closed form | after training | kept | seeds |\n|---|---|---|---|---|---|---|---|")
+        print("| data | H | MSE | MAE | carried alone | reset alone | belief | closed form | seeds |\n|---|---|---|---|---|---|---|---|---|")
         for (name, h), seeds in sorted(own.items(), key=lambda c: (list(HORIZONS).index(c[0][0]), c[0][1])):
             group = list(seeds.values())
             cell = [f"{mean(v):.3f}" + (f" ± {spread(v):.3f}" if len(v) > 1 else "") for v in ([r[k] for r in group] for k in ("mse", "mae"))]
-            cell += [" / ".join(f"{mean([r[part][k] for r in group]):.3f}" for k in ("mse", "mae")) for part in ("start", "trained")]
-            kept = sum(r["epoch"] > 0 for r in group)
-            print(f"| {name} | {h} | " + " | ".join(cell) + f" | {'trained' if kept == len(group) else 'closed form' if not kept else 'both'} | {len(group)} |")
+            cell += [" / ".join(f"{mean([r[part][k] for r in group]):.3f}" for k in ("mse", "mae")) for part in ("carried", "reset")]
+            cell += [f"{100 * mean([r['belief'] for r in group]):.0f} %", " / ".join(f"{mean([r['start'][k] for r in group]):.3f}" for k in ("mse", "mae"))]
+            print(f"| {name} | {h} | " + " | ".join(cell) + f" | {len(group)} |")
     elif args.variants:
-        variants(runs, own, args.model, args.data, args.horizon)
+        variants(runs, own, args.model, args.data, args.horizon, args.only)
     else:
         print("| MSE / MAE | " + args.model + " | " + " | ".join(PUBLISHED) + " |\n|" + "---|" * (len(PUBLISHED) + 2))
         ratio = {k: [] for k in PUBLISHED}

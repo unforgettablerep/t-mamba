@@ -1,7 +1,7 @@
 """The closed form alone: what the identification finds on every data set, and how well the model forecasts before any gradient
 descent.  The same rule on every data set; what differs is what the training parts contain.
 
-    python scripts/identify.py --data_dir dataset --out results/identification.jsonl      about half an hour on one core
+    python scripts/identify.py --data_dir dataset --out results/identification.jsonl      seconds to minutes per task
 
 calendar   share of the variance that the persistent calendar explains (mean over the variates, training part)
 returns    variates whose level returns to the calendar
@@ -12,7 +12,6 @@ import argparse
 import json
 import os
 import sys
-import time
 
 import torch
 
@@ -20,7 +19,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from benchmark import HORIZONS
 from tmamba import TMamba
 from tmamba.data import load
-from tmamba.train import evaluate, summary
+from tmamba.train import fit
 
 
 def main():
@@ -36,12 +35,10 @@ def main():
     torch.set_flush_denormal(True)
     for name in args.data:
         for horizon in HORIZONS[name][: args.horizons]:
-            data, start = load(name, args.data_dir, 96, horizon), time.time()
+            data = load(name, args.data_dir, 96, horizon)
             torch.manual_seed(0)
-            model = TMamba(96, horizon, data.n_vars, data.day_len).identify(data.x[: data.n_train], data.clock[: data.n_train])
-            seconds = round(time.time() - start)
-            result = dict(data=name, n_vars=data.n_vars, pred_len=horizon, **summary(*(evaluate(model, data, part) for part in ("val", "test"))),
-                          seconds=seconds, found=model.found())
+            result = fit(TMamba(96, horizon, data.n_vars, data.day_len), data, epochs=0)
+            result = dict(data=name, n_vars=data.n_vars, pred_len=horizon, **result["start"], seconds=result["seconds"], found=result["found"])
             print(json.dumps(result), flush=True)
             with open(args.out, "a") as f:
                 f.write(json.dumps(result) + "\n")

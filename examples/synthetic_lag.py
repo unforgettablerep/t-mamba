@@ -100,9 +100,10 @@ def test(model, data, followers, stride=3):
 def track(model, data, delay, leader, stride=10):
     """For every follower with a delayed leader: the true delays at the forecast origins of the test part, the most probable
     delay given the window, and the most probable one of the prior alone."""
-    lead, starts, out = model.leadlag, data.starts["test"][::stride], []
+    stream, starts, out = model.streams[0], data.starts["test"][::stride], []
+    lead = stream.leadlag
     x, _, t = data.batch(starts)
-    z = model.carried(x, t)[1].clamp(-5, 5)
+    z = stream.carried(x, t)[1].clamp(-5, 5)
     p = lead.prior + lead.likelihood(lead.correlation(z))
     for n in np.where(leader >= 0)[0]:
         if leader[n] in lead.leader[n].tolist():

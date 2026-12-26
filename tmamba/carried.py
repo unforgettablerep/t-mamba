@@ -44,12 +44,13 @@ class CarriedState(nn.Module):
         self.register_buffer("range", torch.ones(n_vars))                # largest level of the training part
         self.register_buffer("steps", torch.arange(1, pred_len + 1)[:, None] / seq_len)
 
-    def forward(self, x, t0):
-        """window x [B, L, N], clock of its first row t0 [B]
+    def forward(self, x, t0, sign=None):
+        """window x [B, L, N], clock of its first row t0 [B], sign [B, 1, 1] of mirrored windows
         -> forecast of the carried state y [B, H, N], innovation z [B, L, N], calendar c [B, L + H, N]"""
         size = self.seq_len
         t = t0[:, None] + torch.arange(size + self.pred_len, device=x.device)
         c = self.at(t) + (self.modes @ (self.persistence * self.tune))[t % self.week]
+        c = c if sign is None else c * sign
         mean, base = x.mean(1, keepdim=True), c[:, :size].mean(1, keepdim=True)
         x, c, level = x - mean, c - base, mean - base
         c = c * self.amplitude(x, c[:, :size], F.softplus(5 * self.trust) / 5)
