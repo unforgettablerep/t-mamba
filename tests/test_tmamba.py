@@ -15,6 +15,8 @@ from tmamba.leadlag import Exchange, LeadLag, change, regress
 from tmamba.response import Response
 from tmamba.train import evaluate, fit
 
+torch.set_num_threads(1)                                                 # test_fit compares bit by bit; with several threads the rounding differs from run to run
+
 
 def test_kernel():
     """The C++ scan and the closed form are the same function with the same gradients, in every mode."""

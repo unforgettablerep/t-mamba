@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <vector>
+#include <omp.h>
 #if defined(__x86_64__)
 #include <immintrin.h>
 #endif
@@ -382,22 +383,27 @@ extern "C" void mixer_bwd(long M, int T, int H, int P, int S, int gate, float fl
                 aCb[s] += lc[s];
             }
         }
-#pragma omp critical
-        {
-            for (int s = 0; s < S; s++) {
-                dBw[s] += aBw[s];
-                dCw[s] += aCw[s];
+        // one thread after the other, always in the same order, so that the rounding does not depend on which one is first
+        const int threads = omp_get_num_threads();
+#pragma omp for ordered schedule(static, 1)
+        for (int one = 0; one < threads; one++) {
+#pragma omp ordered
+            {
+                for (int s = 0; s < S; s++) {
+                    dBw[s] += aBw[s];
+                    dCw[s] += aCw[s];
+                }
+                for (int s = 0; s < H * S; s++) {
+                    dBb[s] += aBb[s];
+                    dCb[s] += aCb[s];
+                }
+                for (int h = 0; h < H; h++) {
+                    ddtb[h] += adt[h];
+                    dAb[h] += aA[h];
+                    dD[h] += aD[h];
+                }
+                for (int j = 0; j < m; j++) dwb[j] += aw[j];
             }
-            for (int s = 0; s < H * S; s++) {
-                dBb[s] += aBb[s];
-                dCb[s] += aCb[s];
-            }
-            for (int h = 0; h < H; h++) {
-                ddtb[h] += adt[h];
-                dAb[h] += aA[h];
-                dD[h] += aD[h];
-            }
-            for (int j = 0; j < m; j++) dwb[j] += aw[j];
         }
     }
 }
