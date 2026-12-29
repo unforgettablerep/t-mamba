@@ -1,0 +1,5 @@
+{"model": "T-Mamba", "data": "ETTh2", "n_vars": 7, "seq_len": 96, "pred_len": 96, "seed": 0, "mse": 0.286, "mae": 0.3315, "seconds": 168}
+{"model": "T-Mamba", "data": "ETTm1", "n_vars": 7, "seq_len": 96, "pred_len": 96, "seed": 0, "mse": 0.2982, "mae": 0.3328, "seconds": 341}
+{"model": "T-Mamba", "data": "ETTm2", "n_vars": 7, "seq_len": 96, "pred_len": 96, "seed": 0, "mse": 0.1627, "mae": 0.2441, "seconds": 336}
+{"model": "T-Mamba", "data": "Weather", "n_vars": 21, "seq_len": 96, "pred_len": 96, "seed": 0, "mse": 0.1425, "mae": 0.1827, "seconds": 730}
+{"model": "T-Mamba", "data": "Exchange", "n_vars": 8, "seq_len": 96, "pred_len": 96, "seed": 0, "mse": 0.0811, "mae": 0.1973, "seconds": 116}

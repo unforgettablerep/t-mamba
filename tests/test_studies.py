@@ -9,7 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, "..", "scripts"), os.path.join(HERE, "..")]
 import baselines
 from case_study import parts
-from robustness import disturbance, fill
+from robustness import disturbance, evaluate, fill
 from tmamba import TMamba
 from tmamba.data import Series
 
@@ -50,6 +50,18 @@ def test_disturbances():
     x = torch.arange(6.0)[None, :, None].repeat(1, 1, 3)
     gone = torch.tensor([[0, 1, 1], [1, 1, 1], [1, 0, 1], [0, 0, 1], [0, 1, 1], [1, 0, 1]], dtype=torch.bool)[None]
     assert fill(x, gone)[0].T.tolist() == [[0, 0, 0, 3, 4, 4], [2, 2, 2, 3, 3, 5], [0] * 6]
+
+
+def test_errors():
+    """Errors on disturbed windows: those of the variates average to the one of the data set, and both are those of the forecast that repeats the disturbed last value."""
+    data = Series(np.random.default_rng(0).standard_normal((900, 3)).cumsum(0), np.arange(900), 24, 96, 48, (500, 650, 900))
+    add, _ = disturbance("noise", 0.5, tuple(data.x.shape))
+    model = lambda x, t: x[:, -1:].expand(-1, 48, -1)
+    whole, each = (evaluate(model, data, add, each=flag) for flag in (False, True))
+    assert whole.shape == (2,) and each.shape == (2, 3) and np.allclose(each.mean(1), whole, rtol=1e-5)
+    last = [s + 95 for s in data.starts["test"]]
+    e = torch.stack([data.x[k + 1: k + 49] - data.x[k] - add[k] for k in last])
+    assert np.allclose(whole, [e.square().mean(), e.abs().mean()], rtol=1e-5)
 
 
 def test_parts():

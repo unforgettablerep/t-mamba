@@ -266,6 +266,88 @@ ETTh2 和 ETTm2 前两段的误差很大，是因为有一个变量在最早几�
 
 用 `python -m tmamba.train ... --save FILE` 保存权重，再用 `python scripts/by_variate.py` 可以得到同样的数字。
 
+## 和基线在同一台机器上的研究
+
+效率、鲁棒性和个例需要训练好的基线，光有论文里的数字不够，所以六个基线也是自己训练的：模型代码是官方的；OLinear 用官方脚本里每个数据集各自的设置，其余每个模型一套设置（见 `scripts/baselines.py` 的 `recipe`），没有调参，窗口、划分和误差计算与 T-Mamba 相同，1 个种子，同一台 4 核机器，不用 GPU。训练时同时跑 4 个任务，每个 1 线程。
+
+> **进行中**：四个预测长度上的消融、超参数敏感性、ETTm1 和 ETTm2 其余预测长度的基线、ECL 的基线和个例还在运行。跑完后会补上记录和表格。表里的“–”表示还没有跑完；TimeMixer 和 PatchTST 在 ECL 上只测速度，不训练，因为单核上太慢。
+
+| 文件 | 内容 | 命令（省略 `--data_dir`、`--olinear`、`--code`） |
+|---|---|---|
+| `baselines.jsonl` | 基线的测试误差、轮数和训练时间 | `python scripts/baselines.py OLinear --data ETTm1 --pred_len 96 --out results/baselines.jsonl --save w.pt` |
+| `repeated.jsonl` | 和基线同一批任务里重跑的 T-Mamba，误差与 `benchmark.jsonl` 逐位相同，只用来比较训练时间 | `python -m tmamba.train --data ETTm1 --pred_len 96 --threads 1 --save w.pt` |
+| `efficiency.jsonl` | 参数量、每步耗时、内存。每行一个单独的进程，机器上不跑别的程序，每个模型测两遍 | `python scripts/efficiency.py OLinear --data ETTm1 --pred_len 96 --threads 4 --out results/efficiency.jsonl` |
+| `scaling.jsonl` | 同上，只用 Traffic 的前 N 个传感器 | `… --data Traffic --variates 100` |
+| `robustness.jsonl` | 测试窗口加噪声、缺失、尖峰之后的误差；模型在干净数据上训练 | `python scripts/robustness.py OLinear --data ETTm1 --pred_len 96 --weights w.pt --out results/robustness.jsonl` |
+| `robustness_variates.jsonl` | Weather 上每个变量各自的误差，干净窗口和噪声 0.5 | `python scripts/robustness.py OLinear --data Weather --pred_len 96 --weights w.pt --each results/robustness_variates.jsonl` |
+| `cases/*.json` | 单个变量的预测、T-Mamba 各部分的贡献，以及全部窗口上的误差 | `python scripts/case_study.py --data ETTm2 --variate 6 --weights T-Mamba=a.pt OLinear=b.pt … --out results/cases/ETTm2.json` |
+
+### 基线的误差
+
+| 数据 | H | 模型 | MSE | MAE | 最好的一轮 / 训练的轮数 | 训练 min（单核） |
+|---|---|---|---|---|---|---|
+| ETTm1 | 96 | OLinear | 0.303 | 0.335 | 4 / 12 | 30.1 |
+| ETTm1 | 96 | S-Mamba | 0.331 | 0.366 | 3 / 6 | 12.8 |
+| ETTm1 | 96 | iTransformer | 0.332 | 0.370 | 3 / 6 | 8.4 |
+| ETTm1 | 96 | TimeMixer | 0.322 | 0.361 | 2 / 5 | 16.8 |
+| ETTm1 | 96 | PatchTST | 0.323 | 0.359 | 4 / 7 | 27.0 |
+| ETTm1 | 96 | DLinear | 0.354 | 0.374 | 2 / 5 | 0.2 |
+| ETTm2 | 96 | OLinear | 0.169 | 0.249 | 8 / 16 | 31.3 |
+| ETTm2 | 96 | S-Mamba | 0.179 | 0.263 | 7 / 10 | 21.6 |
+| ETTm2 | 96 | iTransformer | 0.184 | 0.265 | 2 / 5 | 7.0 |
+| ETTm2 | 96 | TimeMixer | 0.176 | 0.258 | 4 / 7 | 23.0 |
+| ETTm2 | 96 | PatchTST | 0.178 | 0.260 | 9 / 10 | 38.1 |
+| ETTm2 | 96 | DLinear | 0.182 | 0.264 | 4 / 7 | 0.2 |
+| Weather | 96 | OLinear | 0.150 | 0.187 | 4 / 9 | 49.6 |
+| Weather | 96 | S-Mamba | 0.175 | 0.217 | 9 / 10 | 40.2 |
+| Weather | 96 | iTransformer | 0.179 | 0.219 | 6 / 9 | 23.6 |
+| Weather | 96 | TimeMixer | 0.163 | 0.209 | 6 / 9 | 85.5 |
+| Weather | 96 | PatchTST | 0.178 | 0.219 | 9 / 10 | 116.2 |
+| Weather | 96 | DLinear | 0.194 | 0.233 | 6 / 9 | 0.9 |
+| Exchange | 96 | OLinear | 0.082 | 0.199 | 1 / 1 | 0.2 |
+| Exchange | 96 | S-Mamba | 0.087 | 0.207 | 2 / 5 | 1.9 |
+| Exchange | 96 | iTransformer | 0.090 | 0.210 | 1 / 4 | 0.7 |
+| Exchange | 96 | TimeMixer | 0.085 | 0.203 | 2 / 5 | 2.4 |
+| Exchange | 96 | PatchTST | 0.080 | 0.197 | 3 / 6 | 3.7 |
+| Exchange | 96 | DLinear | 0.081 | 0.198 | 9 / 10 | 0.1 |
+
+### 效率
+
+96 步预测 96 步。训练一步和一次预测都是 16 个窗口，4 线程，中位数。内存是模型在进程里多占的峰值。
+
+| 数据 | 模型 | 参数量 | 训练一步 ms | 训练内存 MB | 预测 ms | 训练到结束 min（单核） | MSE | MAE |
+|---|---|---|---|---|---|---|---|---|
+| ETTm1（7 变量） | T-Mamba | 250k | 32.1 | 71 | 6.5 | 5.7 | **0.299** | **0.333** |
+|  | OLinear | 4.52M | 39.7 | 92 | 8.3 | 30.1 | 0.303 | 0.335 |
+|  | S-Mamba | 1.41M | 29.3 | 48 | 7.9 | 12.8 | 0.331 | 0.366 |
+|  | iTransformer | 1.10M | 21.4 | 35 | 4.6 | 8.4 | 0.332 | 0.370 |
+|  | TimeMixer | 75k | 41.1 | 55 | 13.3 | 16.8 | 0.322 | 0.361 |
+|  | PatchTST | 416k | 48.1 | 57 | 7.6 | 27.0 | 0.323 | 0.359 |
+|  | DLinear | 19k | 1.1 | 6 | 0.4 | 0.2 | 0.354 | 0.374 |
+| Weather（21 变量） | T-Mamba | 297k | 47.9 | 96 | 10.3 | 12.2 | **0.142** | **0.183** |
+|  | OLinear | 4.52M | 53.7 | 108 | 13.5 | 49.6 | 0.150 | 0.187 |
+|  | S-Mamba | 1.41M | 41.8 | 72 | 10.6 | 40.2 | 0.175 | 0.217 |
+|  | iTransformer | 1.10M | 31.3 | 48 | 5.6 | 23.6 | 0.179 | 0.219 |
+|  | TimeMixer | 76k | 86.6 | 142 | 25.8 | 85.5 | 0.163 | 0.209 |
+|  | PatchTST | 416k | 123 | 148 | 20.0 | 116 | 0.178 | 0.219 |
+|  | DLinear | 19k | 1.7 | 6 | 0.8 | 0.9 | 0.194 | 0.233 |
+| ECL（321 变量） | T-Mamba | 1.69M | 537 | 527 | 110 | – | **0.131** | **0.221** |
+|  | OLinear | 5.94M | 920 | 670 | 257 | – | – | – |
+|  | S-Mamba | 2.23M | 877 | 836 | 214 | – | – | – |
+|  | iTransformer | 1.63M | 978 | 926 | 151 | – | – | – |
+|  | TimeMixer | 78k | 1201 | 1854 | 451 | – | – | – |
+|  | PatchTST | 549k | 2793 | 2902 | 566 | – | – | – |
+|  | DLinear | 19k | 9.7 | 33 | 5.7 | – | – | – |
+
+| 训练一步 ms，Traffic 的前 N 个传感器 | 10 | 25 | 50 | 100 | 200 | 400 | 862 |
+|---|---|---|---|---|---|---|---|
+| T-Mamba | 41 | 63 | 95 | 178 | 355 | 687 | 1778 |
+| OLinear | 45 | 76 | 158 | 251 | 490 | 1061 | 2692 |
+| S-Mamba | 60 | 82 | 147 | 252 | 561 | 1251 | 2476 |
+| iTransformer | 33 | 50 | 87 | 178 | 428 | 1288 | 5068 |
+| TimeMixer | 65 | 99 | 179 | 387 | 649 | 1511 | 3651 |
+| PatchTST | 101 | 217 | 423 | 766 | 1693 | 4233 | 9587 |
+
 ## 气压数据
 
 `python scripts/benchmark.py --data NOAA --horizons 3 --seeds 0 1 2 --out results/noaa.jsonl`，去掉变量间关系的各行用同样的 `--name`、`--set`（选择时延是 `delay=False`）。

@@ -39,15 +39,15 @@ def fill(x, gone):
 
 
 @torch.no_grad()
-def evaluate(model, data, add=None, gone=None, device="cpu"):
-    """-> MSE and MAE over all windows of the test part"""
-    starts, total = data.starts["test"], np.zeros(2)
+def evaluate(model, data, add=None, gone=None, device="cpu", each=False):
+    """-> MSE and MAE over all windows of the test part, with `each` of every variate [2, N]"""
+    starts, total, over = data.starts["test"], 0.0, 1 if each else (1, 2)
     for some, x, y, t in windows(data, starts, device):
         rows = torch.as_tensor(some)[:, None] + torch.arange(data.seq_len)
         x = x if add is None else x + add[rows].to(device)
         x = x if gone is None else fill(x, gone[rows].to(device))
         e = model(x, t) - y
-        total += [e.square().mean((1, 2)).double().sum().item(), e.abs().mean((1, 2)).double().sum().item()]
+        total = total + torch.stack([v.mean(over).double().sum(0) for v in (e.square(), e.abs())]).cpu().numpy()
     return total / len(starts)
 
 
@@ -59,6 +59,7 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--weights", required=True)
     parser.add_argument("--out", default="", help="append the results to this file; nothing is done if they are there already")
+    parser.add_argument("--each", default="", help="only append the errors of every variate, clean and with the strongest noise, to this file")
     places(parser)
     args = parser.parse_args()
     prepare(args)
@@ -71,6 +72,12 @@ def main():
     model.load_state_dict(torch.load(args.weights, map_location=args.device))
     model.eval()
     rows = []
+    if args.each:
+        for kind, level in (LEVELS[0], ("noise", 0.5)):
+            mse, mae = evaluate(model, data, *disturbance(kind, level, tuple(data.x.shape)), args.device, each=True).round(4).tolist()
+            rows.append(dict(model=args.model, data=args.data, pred_len=args.pred_len, seed=args.seed, kind=kind, level=level, mse=mse, mae=mae))
+        with open(args.each, "a") as f:
+            return f.write("".join(json.dumps(r) + "\n" for r in rows))
     for kind, level in LEVELS:
         mse, mae = evaluate(model, data, *disturbance(kind, level, tuple(data.x.shape)), args.device)
         rows.append(dict(model=args.model, data=args.data, pred_len=args.pred_len, seed=args.seed, kind=kind, level=level, mse=round(mse, 4), mae=round(mae, 4)))

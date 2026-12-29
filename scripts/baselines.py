@@ -193,7 +193,7 @@ def olinear(data, name, **options):
 
 
 def recipe(name, data, data_name, large=None):
-    """-> (options of the model, options of its training), the same for all sets except where the official scripts differ"""
+    """-> (options of the model, options of its training).  OLinear: its official scripts.  The others: one setting, not tuned, with other layers, learning rate and batch size above 100 variables"""
     large = data.n_vars > 100 if large is None else large                # three layers there
     k = {96: 0, 192: 1, 336: 2, 720: 3}.get(data.pred_len, 0)
     train = dict(lr=1e-4, batch=16 if large else 32, epochs=10, patience=3, schedule="half", loss="mse")
