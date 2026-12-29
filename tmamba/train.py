@@ -42,6 +42,18 @@ def summary(errors):
     return dict(mse=round(errors[0].mean().item(), 4), mae=round(errors[1].mean().item(), 4))
 
 
+def update(model, mean, optimizer, x, y, t, sign, weight, keep):
+    """One step: each stream has a loss of its own, `mean` holds running averages of the weights"""
+    optimizer.zero_grad()
+    for stream in model.streams:
+        loss = ((stream(x * sign, t, sign) - y * sign).abs() * weight[:, None]).mean() + stream.penalty(weight)
+        loss.backward()
+    optimizer.step()
+    with torch.no_grad():
+        for a, b in zip(mean.parameters(), model.parameters()):
+            a.lerp_(b, 1 - keep)
+
+
 def fit(model, data, lr=1e-3, epochs=6, steps=500, series=2048, warm_up=0.2, average=0.99, mirror=1000, n_blocks=5, seed=0,
         device="cpu", verbose=True):
     """Closed form for everything that is linear, then gradient descent on everything: L1 loss with the weights h^(-1/2) (as OLinear) and
@@ -91,16 +103,8 @@ def fit(model, data, lr=1e-3, epochs=6, steps=500, series=2048, warm_up=0.2, ave
             optimizer.param_groups[0]["lr"] = lr * 0.5 * (1 + math.cos(math.pi * done)) * min(1.0, done / warm_up)
             x, y, t = data.batch(order[k: k + batch_size], device)
             sign = torch.from_numpy(rng.choice([-1, 1], (len(x), 1, 1), p=[share, 1 - share])).to(x)
-            optimizer.zero_grad()
-            for stream in model.streams:
-                loss = ((stream(x * sign, t, sign) - y * sign).abs() * weight[:, None]).mean() + stream.penalty(weight)
-                loss.backward()
-            optimizer.step()
             step += 1
-            keep = min(average, (1 + step) / (10 + step))
-            with torch.no_grad():
-                for a, b in zip(mean.parameters(), model.parameters()):
-                    a.lerp_(b, 1 - keep)
+            update(model, mean, optimizer, x, y, t, sign, weight, min(average, (1 + step) / (10 + step)))
         errors = evaluate(mean, data, "val", device, stride)[1, 1:].mean(1).tolist()
         best = [min(old, (e, epoch, copy.deepcopy(stream.state_dict())), key=lambda v: v[0]) for old, e, stream in zip(best, errors, mean.streams)]
         if verbose:
@@ -122,7 +126,7 @@ def main():
     parser.add_argument("--steps", type=int, default=500, help="largest number of batches per epoch")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--threads", type=int, default=0, help="CPU threads, 0: as torch decides")
-    parser.add_argument("--set", default="", help='for ablations only, e.g. "carry=(True,)" or "leadlag=False;exchange=False"')
+    parser.add_argument("--set", default="", help='for ablations and the sensitivity analysis only, e.g. "carry=(True,)", "leadlag=False;exchange=False" or "lr=5e-4"')
     parser.add_argument("--name", default="T-Mamba", help="name of the variant in the output")
     parser.add_argument("--out", default="", help="append the result to this file (one JSON object per line)")
     parser.add_argument("--save", default="", help="write the weights of the final model to this file")
@@ -133,10 +137,10 @@ def main():
     data = load(args.data, args.data_dir, args.seq_len, args.pred_len)
     torch.manual_seed(args.seed)
     change = {k.strip(): ast.literal_eval(v) for k, v in (item.split("=", 1) for item in args.set.split(";") if item.strip())}
-    mirror = change.pop("mirror", 1000)
+    training = {k: change.pop(k) for k in ("lr", "mirror") if k in change}                             # the others are options of the model
     model = TMamba(args.seq_len, args.pred_len, data.n_vars, data.day_len, **change)
     result = dict(model=args.name, data=args.data, n_vars=data.n_vars, seq_len=args.seq_len, pred_len=args.pred_len, seed=args.seed,
-                  **fit(model, data, epochs=args.epochs, steps=args.steps, mirror=mirror, seed=args.seed, device=args.device))
+                  **fit(model, data, epochs=args.epochs, steps=args.steps, seed=args.seed, device=args.device, **training))
     print(json.dumps(result))
     if args.out:
         with open(args.out, "a") as f:

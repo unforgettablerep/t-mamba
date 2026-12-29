@@ -170,7 +170,20 @@ python scripts/identify.py --data_dir dataset                                   
 python examples/synthetic_lag.py           # 时延已知的合成序列：模型用上了滞后关系的多少
 python -m tmamba.noaa --out dataset/noaa_pressure.npz && python examples/air_pressure.py   # 十个机场的气压：谁领先谁
 python tests/test_tmamba.py                # 自检，约一分钟，不需要数据
+python tests/test_studies.py               # 下面几个脚本的自检
 ```
+
+和基线比较速度、鲁棒性和单个预测的脚本。基线的模型代码不在本仓库里，从本地的官方代码读取：`--olinear` 是 [OLinear](https://github.com/jackyue1994/OLinear) 的克隆，`--code` 是含有 `src/model/{S_Mamba,iTransformer,TimeMixer,PatchTST,DLinear}.py` 和 `src/layers` 的目录（Time-Series-Library 的结构）。
+
+```bash
+BASE="--data_dir dataset --olinear ../OLinear --code ../baselines"
+python scripts/baselines.py OLinear --data ETTm1 --pred_len 96 $BASE --out results/baselines.jsonl --save olinear.pt        # 训练一个基线
+python scripts/efficiency.py OLinear --data ETTm1 --pred_len 96 $BASE --threads 4                                           # 参数量、每步耗时、内存；机器上不要同时跑别的程序
+python scripts/robustness.py OLinear --data ETTm1 --pred_len 96 $BASE --weights olinear.pt                                  # 测试窗口加噪声、缺失或尖峰
+python scripts/case_study.py --data ETTm1 --variate 0 $BASE --weights T-Mamba=tmamba.pt OLinear=olinear.pt --out case.json  # 单个变量的预测，以及 T-Mamba 各部分的贡献
+```
+
+这些脚本都有 `--device`，但只在 CPU 上测试过。S-Mamba 用到的 Mamba-1 层在 CPU 上没有官方的快速实现，`scripts/mamba1_cpu.cpp` 补上了这一块（和 PyTorch 算子版的输出、梯度一致，见 `tests/test_studies.py`），否则速度比较对它不公平。
 
 整个基准（44 个任务）在 4 核 CPU 上同时跑 4 个、每个 1 线程，约 4.9 小时；单个任务从 121 秒到 143 分钟。
 用 1 个线程（`--threads 1`，`scripts/benchmark.py` 的默认值）时，同一台机器上同一个种子的结果逐位相同；多线程时舍入顺序不固定，误差可能在第四位小数上变动。

@@ -1,0 +1,346 @@
+"""Trains the baselines of the efficiency, robustness and case studies on the CPU, with the windows and the errors of tmamba.
+
+The model classes are not part of this repository.  They are loaded from local copies of the official code:
+
+    --code      a folder with src/model/{S_Mamba,iTransformer,TimeMixer,PatchTST,DLinear}.py and src/layers (the layout of the
+                Time-Series-Library with the package name src)
+    --olinear   a clone of github.com/jackyue1994/OLinear
+
+    python scripts/baselines.py OLinear --data ETTm1 --pred_len 96 --data_dir dataset --olinear ../OLinear --out runs.jsonl --save w.pt
+
+Every model keeps its own loss, learning rate, schedule and early stopping.  The Mamba layers of S-Mamba are those of this file: the
+parameters, start values and results of mamba_ssm.Mamba, with a compiled scan (mamba1_cpu.cpp) instead of the CUDA kernel; on a GPU
+PyTorch operators do the scan, which is slow.
+"""
+import argparse
+import copy
+import ctypes
+import datetime
+import importlib
+import json
+import math
+import os
+import subprocess
+import sys
+import time
+import types
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+from tmamba.data import load                                             # noqa: E402
+from tmamba.model import TMamba                                          # noqa: E402
+
+NAMES = ("T-Mamba", "OLinear", "S-Mamba", "iTransformer", "TimeMixer", "PatchTST", "DLinear")
+START = dict(ETTh1="2016-07-01 00:00", ETTh2="2016-07-01 00:00", ETTm1="2016-07-01 00:00", ETTm2="2016-07-01 00:00", Weather="2020-01-01 00:10",
+             ECL="2016-07-01 02:00", Traffic="2016-07-01 02:00", Exchange="1990-01-01 00:00")          # date of the first row
+WHERE = dict(code="", olinear="", cache="")                              # local copies of the official code; folder for the bases of OLinear
+
+
+# ---------------------------------------------------------------------------------------------------------------- Mamba-1 on the CPU
+def _kernel():
+    source, library = os.path.join(HERE, "mamba1_cpu.cpp"), os.path.join(HERE, "_mamba1_cpu.so")
+    if not os.path.exists(library) or os.path.getmtime(library) < os.path.getmtime(source):
+        temporary = f"{library}.{os.getpid()}"
+        subprocess.run(["g++", "-Ofast", "-march=native", "-fopenmp", "-shared", "-fPIC", "-Wno-psabi", source, "-o", temporary], check=True)
+        os.replace(temporary, library)
+    lib = ctypes.CDLL(library)
+    lib.scan_fwd.argtypes = [ctypes.c_long] + [ctypes.c_int] * 3 + [ctypes.c_void_p] * 6
+    lib.scan_bwd.argtypes = [ctypes.c_long] + [ctypes.c_int] * 3 + [ctypes.c_void_p] * 11
+    return lib
+
+
+def _pointers(tensors):
+    return [ctypes.c_void_p(t.data_ptr()) for t in tensors]
+
+
+class Scan(torch.autograd.Function):
+    """u, dt [B, L, D], A [S, D], B, C [B, L, S] -> y [B, L, D]"""
+
+    @staticmethod
+    def forward(ctx, *inputs):
+        inputs = [t.contiguous() for t in inputs]
+        y, dims = torch.empty_like(inputs[0]), (*inputs[0].shape, inputs[2].shape[0])
+        KERNEL.scan_fwd(*dims, *_pointers([*inputs, y]))
+        ctx.saved = dims, inputs
+        return y
+
+    @staticmethod
+    def backward(ctx, grad):
+        dims, inputs = ctx.saved
+        out = [torch.zeros_like(t) for t in inputs]
+        KERNEL.scan_bwd(*dims, *_pointers([*inputs, grad.contiguous(), *out]))
+        return tuple(out)
+
+
+def plain_scan(u, dt, a, b, c):
+    """the same with PyTorch operators only, as the reference implementation of the official code"""
+    decay, drive = torch.exp(dt[:, :, None] * a), (dt * u)[:, :, None] * b[..., None]                  # [B, L, S, D]
+    x, y = torch.zeros_like(drive[:, 0]), []
+    for e, d, w in zip(decay.unbind(1), drive.unbind(1), c.unbind(1)):
+        x = e * x + d
+        y.append((w[:, None] @ x)[:, 0])
+    return torch.stack(y, 1)
+
+
+class Mamba(nn.Module):
+    """h [B, L, d_model] -> [B, L, d_model]"""
+
+    def __init__(self, d_model, d_state=16, d_conv=4, expand=2, dt_range=(0.001, 0.1), floor=1e-4):
+        super().__init__()
+        inner, self.rank, self.d_state = expand * d_model, math.ceil(d_model / 16), d_state
+        self.in_proj = nn.Linear(d_model, 2 * inner, bias=False)
+        self.conv1d = nn.Conv1d(inner, inner, d_conv, groups=inner, padding=d_conv - 1)
+        self.x_proj = nn.Linear(inner, self.rank + 2 * d_state, bias=False)
+        self.dt_proj = nn.Linear(self.rank, inner)
+        nn.init.uniform_(self.dt_proj.weight, -self.rank ** -0.5, self.rank ** -0.5)
+        low, high = map(math.log, dt_range)
+        dt = torch.exp(torch.rand(inner) * (high - low) + low).clamp(min=floor)
+        with torch.no_grad():
+            self.dt_proj.bias.copy_(dt + torch.log(-torch.expm1(-dt)))
+        self.A_log = nn.Parameter(torch.log(torch.arange(1, d_state + 1).float()).repeat(inner, 1))
+        self.D = nn.Parameter(torch.ones(inner))
+        self.out_proj = nn.Linear(inner, d_model, bias=False)
+
+    def forward(self, h):
+        x, z = self.in_proj(h).chunk(2, -1)
+        x = F.silu(self.conv1d(x.transpose(1, 2))[..., : h.shape[1]]).transpose(1, 2)
+        dt, b, c = self.x_proj(x).split([self.rank, self.d_state, self.d_state], -1)
+        scan = plain_scan if KERNEL is None or h.is_cuda else Scan.apply
+        y = scan(x, F.softplus(self.dt_proj(dt)), -torch.exp(self.A_log).T, b, c) + self.D * x
+        return self.out_proj(y * F.silu(z))
+
+
+KERNEL = None if os.environ.get("TMAMBA_NO_CPP") else _kernel()
+
+
+# ------------------------------------------------------------------------------------------------------------------------ the models
+class Marks(nn.Module):
+    """time features of the usual loader: minute of the hour (data finer than hourly), hour, day of the week, of the month, of the year"""
+
+    def __init__(self, name, data):
+        super().__init__()
+        first, minutes, rows = datetime.datetime.strptime(START[name], "%Y-%m-%d %H:%M"), 1440 // data.day_len, []
+        for k in range(int(data.clock[-1]) + data.seq_len + data.pred_len + 1):
+            d = first + datetime.timedelta(minutes=minutes * k)
+            rows.append([d.minute / 59 - 0.5, d.hour / 23 - 0.5, d.weekday() / 6 - 0.5, (d.day - 1) / 30 - 0.5, (d.timetuple().tm_yday - 1) / 365 - 0.5][minutes >= 60:])
+        self.register_buffer("table", torch.tensor(rows), persistent=False)
+        self.seq_len = data.seq_len
+
+    def forward(self, t0):
+        return self.table[t0[:, None] + torch.arange(self.seq_len, device=t0.device)]
+
+
+class Baseline(nn.Module):
+    """the interface of T-Mamba: window [B, L, N], clock of its first row [B] -> forecast [B, H, N]"""
+
+    def __init__(self, net, marks=None):
+        super().__init__()
+        self.net, self.marks = net, marks
+
+    def forward(self, x, t0):
+        y = self.net(x, None if self.marks is None else self.marks(t0), None, None)
+        return y[0] if isinstance(y, tuple) else y
+
+
+def basis(data, size, name):
+    """The orthogonal basis of OLinear: eigenvectors of the temporal correlation of the training part, mean of the variates (one per row)"""
+    path = os.path.join(WHERE["cache"] or os.path.join(HERE, "_bases"), f"{name}_{size}.npy")
+    if not os.path.exists(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        x, parts = data.x[: data.n_train].double().numpy(), []
+        for column in x.T:
+            c = np.cov(np.lib.stride_tricks.sliding_window_view(column, size).T)
+            if (c.diagonal() >= 1e-4).all():
+                parts.append(c / c.diagonal())
+        mean = np.mean(parts, 0)
+        q = np.linalg.eigh((mean + mean.T) / 2)[1][:, ::-1].T.astype("float32")
+        np.save(f"{path}.{os.getpid()}.npy", q)
+        os.replace(f"{path}.{os.getpid()}.npy", path)
+    return path
+
+
+def olinear(data, name, **options):
+    from unittest.mock import MagicMock
+
+    def forget():
+        for k in [k for k in sys.modules if k.split(".")[0] in ("model", "layers", "utils")]:
+            del sys.modules[k]
+    sys.path.append(WHERE["olinear"])
+    while True:                                                          # packages that its code imports for plots only are replaced by mocks
+        try:
+            net = importlib.import_module("model.OLinear")
+            break
+        except ModuleNotFoundError as e:
+            if e.name.split(".")[0] in ("model", "layers", "utils"):
+                raise
+            sys.modules[e.name] = MagicMock()
+            forget()
+    for k in [k for k in sys.modules if type(sys.modules[k]).__name__ == "MagicMock"]:
+        del sys.modules[k]
+    c = types.SimpleNamespace(seq_len=data.seq_len, pred_len=data.pred_len, enc_in=data.n_vars, d_ff=options["d_model"], embed_size=16, activation="gelu",
+                              Q_chan_indep=0, q_mat_file=basis(data, data.seq_len, name), q_out_mat_file=basis(data, data.pred_len, name), Q_MAT_file="",
+                              Q_OUT_MAT_file="", root_path="", temp_patch_len=16, temp_stride=8, CKA_flag=0, **options)
+    model = net.Model(c)
+    model.forward = (lambda f: lambda x, *_: f(x))(model.forward)
+    forget()
+    sys.path.remove(WHERE["olinear"])
+    return Baseline(model)
+
+
+def recipe(name, data, data_name, large=None):
+    """-> (options of the model, options of its training), the same for all sets except where the official scripts differ"""
+    large = data.n_vars > 100 if large is None else large                # three layers there
+    k = {96: 0, 192: 1, 336: 2, 720: 3}.get(data.pred_len, 0)
+    train = dict(lr=1e-4, batch=16 if large else 32, epochs=10, patience=3, schedule="half", loss="mse")
+    if name == "iTransformer":
+        return dict(d_model=256, d_ff=512, e_layers=3 if large else 2, n_heads=8, dropout=0.1), dict(train, lr=5e-4 if large else 1e-4)
+    if name == "S-Mamba":
+        return dict(d_model=256, d_ff=512, e_layers=3 if large else 2, d_state=32 if large else 2, dropout=0.1), dict(train, lr=5e-4 if large else 5e-5)
+    if name == "PatchTST":
+        return (dict(d_model=128, d_ff=256, e_layers=3 if large else 2, n_heads=16 if large else 8, dropout=0.2, fc_dropout=0.2, head_dropout=0.0),
+                dict(train, schedule="onecycle", rise=0.2 if large else 0.4))
+    if name == "TimeMixer":
+        return dict(d_model=16, d_ff=32, e_layers=2, dropout=0.1), dict(train, lr=1e-2)
+    if name == "DLinear":
+        return {}, dict(train, lr=1e-3)
+    if name == "OLinear":                                                # its scripts: width, layers, learning rate and dropout by data set and horizon
+        width, layers, lr, dropout = {"ETTm1": (512, 2, 1e-4, (0.1, 0.1, 0.1, 0.2)[k]), "ETTm2": (512, 1, 1e-4, (0.2, 0.2, 0.2, 0.3)[k]),
+                                      "Weather": (512, 2, 1e-3, 0.0), "Exchange": ((256, 128, 256, 256)[k], 2, 1e-4, 0.0)}.get(data_name, (512, 3, 5e-4, 0.0))
+        train.update(lr=lr, loss="weighted l1", batch=(64, 32, 64, 32)[k] if data_name == "Exchange" else 32, epochs=1 if data_name == "Exchange" else 30,
+                     patience=8 if data_name.startswith("ETT") else 5, schedule={"Weather": "slow", "ECL": "cosine", "Traffic": "cosine"}.get(data_name, "half"))
+        return dict(d_model=width, e_layers=layers, dropout=dropout), train
+    raise KeyError(name)
+
+
+def build(name, data, data_name, large=None, **change):
+    """one of NAMES for a tmamba.data.Series"""
+    if name == "T-Mamba":
+        return TMamba(data.seq_len, data.pred_len, data.n_vars, data.day_len, **change)
+    options = dict(recipe(name, data, data_name, large)[0], **change)
+    if name == "OLinear":
+        return olinear(data, data_name, **options)
+    sys.modules.setdefault("mamba_ssm", types.SimpleNamespace(Mamba=Mamba))
+    sys.modules.setdefault("reformer_pytorch", types.SimpleNamespace(LSHSelfAttention=None))           # imported there, but not used here
+    if WHERE["code"] not in sys.path:
+        sys.path.append(WHERE["code"])
+    common = dict(seq_len=data.seq_len, pred_len=data.pred_len, label_len=0, enc_in=data.n_vars, dec_in=data.n_vars, c_out=data.n_vars, embed="timeF",
+                  freq="t" if data.day_len > 24 else "h", factor=1, output_attention=False, use_norm=1, class_strategy="projection", activation="gelu", revin=1,
+                  affine=0, individual=False, moving_avg=25, patch_len=16, stride=8, padding_patch="end", decomposition=0, kernel_size=25, down_sampling_layers=3,
+                  down_sampling_window=2, down_sampling_method="avg", channel_independence=1, decomp_method="moving_avg", use_future_temporal_feature=0)
+    net = importlib.import_module("src.model." + name.replace("-", "_")).Model(types.SimpleNamespace(**dict(common, **options)))
+    return Baseline(net, Marks(data_name, data) if name in ("iTransformer", "S-Mamba", "TimeMixer") else None)
+
+
+# ---------------------------------------------------------------------------------------------------------------------- the training
+def windows(data, starts, device="cpu"):
+    """-> which windows, their batch"""
+    size = min(64, max(1, int(2e7 / data.n_vars / data.pred_len)))
+    for some in np.array_split(starts, max(1, len(starts) // size)):
+        yield some, *data.batch(some, device)
+
+
+@torch.no_grad()
+def errors(model, data, starts, loss=None, device="cpu"):
+    """-> MSE, MAE and `loss` of the windows (every window counts, also those of an incomplete last batch)"""
+    model.eval()
+    total = np.zeros(3)
+    for some, x, y, t in windows(data, starts, device):
+        e = model(x, t) - y
+        total += [e.square().mean((1, 2)).double().sum().item(), e.abs().mean((1, 2)).double().sum().item(), len(some) * loss(e).item() if loss else 0]
+    model.train()
+    return total / len(starts)
+
+
+def train(name, data, data_name, seed=0, checkpoint="", device="cpu", **change):
+    """-> trained model, record.  With `checkpoint` the state is saved after every epoch, and an interrupted run goes on from there."""
+    torch.manual_seed(seed)
+    model, plan, rng = build(name, data, data_name).to(device), dict(recipe(name, data, data_name)[1], **change), np.random.default_rng(seed)
+    optimizer, starts, size, epochs = torch.optim.Adam(model.parameters(), lr=plan["lr"]), data.starts["train"], plan["batch"], plan["epochs"]
+    steps = min(plan.get("steps", len(starts)), len(starts) // size)
+    one = torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=plan["lr"], epochs=epochs, steps_per_epoch=steps, pct_start=plan["rise"]) if plan["schedule"] == "onecycle" else None
+    rate = {"half": lambda e: 0.5 ** max(e - 2, 0), "slow": lambda e: 0.9 ** max(e - 4, 0), "cosine": lambda e: 0.5 * (1 + math.cos(math.pi * max(e - 1, 0) / epochs))}.get(plan["schedule"])
+    weight = torch.arange(1, data.pred_len + 1, device=device).float().rsqrt()[:, None]
+    loss = (lambda e: e.square().mean()) if plan["loss"] == "mse" else (lambda e: (e.abs() * weight).mean())
+    stride = max(1, math.ceil(len(data.starts["val"]) * data.n_vars / 2e5))                            # as for T-Mamba
+    best, epoch, bad, spent, begin = (math.inf, 0, None), 0, 0, 0.0, time.time()
+    if checkpoint and os.path.exists(checkpoint):
+        c = torch.load(checkpoint, weights_only=False, map_location=device)
+        model.load_state_dict(c["model"]), optimizer.load_state_dict(c["optimizer"]), torch.set_rng_state(c["torch"].cpu()), one and one.load_state_dict(c["one"])
+        best, epoch, bad, spent, rng.bit_generator.state = c["best"], c["epoch"], c["bad"], c["spent"], c["numpy"]
+        print("resumed after epoch", epoch, flush=True)
+    while epoch < epochs and bad < plan["patience"]:
+        epoch += 1
+        if rate:
+            optimizer.param_groups[0]["lr"] = plan["lr"] * rate(epoch)
+        order = rng.permutation(starts)[: steps * size]
+        for k in range(steps):
+            x, y, t = data.batch(order[k * size: (k + 1) * size], device)
+            optimizer.zero_grad()
+            loss(model(x, t) - y).backward()
+            optimizer.step()
+            one and one.step()
+        error = errors(model, data, data.starts["val"][::stride], loss, device)[2]
+        best, bad = ((error, epoch, copy.deepcopy(model.state_dict())), 0) if error < best[0] else (best, bad + 1)
+        print(f"{name} {data_name}:{data.pred_len} seed {seed} epoch {epoch}: validation {error:.4f} [{spent + time.time() - begin:.0f} s]", flush=True)
+        if checkpoint:
+            torch.save(dict(model=model.state_dict(), optimizer=optimizer.state_dict(), best=best, epoch=epoch, bad=bad, spent=spent + time.time() - begin, torch=torch.get_rng_state(),
+                            numpy=rng.bit_generator.state, one=one and one.state_dict()), checkpoint + ".tmp")
+            os.replace(checkpoint + ".tmp", checkpoint)
+    model.load_state_dict(best[2])
+    mse, mae, _ = errors(model, data, data.starts["test"], device=device)
+    return model, dict(model=name, data=data_name, n_vars=data.n_vars, seq_len=data.seq_len, pred_len=data.pred_len, seed=seed, mse=round(mse, 4), mae=round(mae, 4), val=round(best[0], 4),
+                       epoch=best[1], epochs=epoch, steps=epoch * steps, batch=size, params=sum(p.numel() for p in model.parameters() if p.grad is not None), seconds=round(spent + time.time() - begin))
+
+
+def places(parser):
+    parser.add_argument("--data_dir", default="dataset")
+    parser.add_argument("--code", default="", help="folder with src/model and src/layers of the baselines")
+    parser.add_argument("--olinear", default="", help="clone of the official OLinear repository")
+    parser.add_argument("--cache", default="", help="folder for the bases of OLinear")
+    parser.add_argument("--threads", type=int, default=1)
+    parser.add_argument("--device", default="cpu")
+
+
+def prepare(args):
+    WHERE.update(code=args.code, olinear=args.olinear, cache=args.cache)
+    torch.set_num_threads(args.threads)
+    torch.set_flush_denormal(True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("model", choices=NAMES[1:])
+    parser.add_argument("--data", required=True)
+    parser.add_argument("--pred_len", type=int, required=True)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--plan", default="", help='changes the training, e.g. "epochs=5"')
+    parser.add_argument("--out", default="", help="append the result to this file; nothing is done if it is there already")
+    parser.add_argument("--save", default="", help="write the weights to this file")
+    parser.add_argument("--checkpoint", default="", help="file for the state after every epoch")
+    places(parser)
+    args = parser.parse_args()
+    prepare(args)
+    if args.out and os.path.exists(args.out):
+        with open(args.out) as f:
+            if any((r["model"], r["data"], r["pred_len"], r["seed"]) == (args.model, args.data, args.pred_len, args.seed) for r in map(json.loads, f)):
+                return print("skipped", args.model, args.data, args.pred_len, args.seed)
+    data = load(args.data, args.data_dir, 96, args.pred_len)
+    change = {k: float(v) if "." in v or "e" in v else int(v) for k, v in (item.split("=") for item in args.plan.split(";") if item)}
+    model, record = train(args.model, data, args.data, args.seed, args.checkpoint, args.device, **change)
+    print(json.dumps(record))
+    if args.save:
+        torch.save(model.state_dict(), args.save)
+    if args.out:
+        with open(args.out, "a") as f:
+            f.write(json.dumps(record) + "\n")
+    if args.checkpoint and os.path.exists(args.checkpoint):
+        os.remove(args.checkpoint)
+
+
+if __name__ == "__main__":
+    main()

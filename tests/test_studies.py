@@ -1,0 +1,78 @@
+"""Self checks of the scripts for the efficiency, robustness and case studies (a few seconds on a CPU):  python tests/test_studies.py"""
+import os
+import sys
+
+import numpy as np
+import torch
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.join(HERE, "..", "scripts"), os.path.join(HERE, "..")]
+import baselines
+from case_study import parts
+from robustness import disturbance, fill
+from tmamba import TMamba
+from tmamba.data import Series
+
+torch.set_num_threads(1)
+
+
+def test_mamba1():
+    """The compiled scan of Mamba-1 and the one of PyTorch operators are the same function with the same gradients."""
+    if baselines.KERNEL is None:
+        return print("no C++ kernel (switched off): the PyTorch operators are used everywhere")
+    for d_model, d_state, length, d_conv, expand in ((32, 2, 26, 2, 1), (16, 16, 40, 4, 2)):
+        torch.manual_seed(0)
+        layer, results = baselines.Mamba(d_model, d_state, d_conv, expand), []
+        u = torch.randn(3, length, d_model)
+        for kernel in (baselines.KERNEL, None):
+            keep, baselines.KERNEL = baselines.KERNEL, kernel
+            v = u.clone().requires_grad_()
+            y = layer(v)
+            layer.zero_grad()
+            (y * torch.linspace(-1, 1, y.numel()).view_as(y)).sum().backward()
+            results.append([y.detach(), v.grad] + [p.grad.clone() for p in layer.parameters()])
+            baselines.KERNEL = keep
+        worst = max((a - b).abs().max().item() / b.abs().max().item() for a, b in zip(*results))
+        assert worst < 1e-5, worst
+
+
+def test_disturbances():
+    """Every model sees the same disturbance, missing values are replaced by the last one before them, never by a later one if there is an earlier one."""
+    for kind, level in (("noise", 0.2), ("missing", 0.3), ("spikes", 0.02)):
+        (add, gone), again = disturbance(kind, level, (5000, 4)), disturbance(kind, level, (5000, 4))
+        assert all(a is b is None or torch.equal(a, b) for a, b in zip((add, gone), again))
+        if kind == "noise":
+            assert abs(add.std() - level) < 0.01 * level + 1e-3 and gone is None
+        else:
+            changed = gone if add is None else add != 0
+            assert abs(changed.float().mean() - level) < 0.1 * level, (kind, changed.float().mean())
+            assert add is None or set(add.unique().tolist()) == {-5.0, 0.0, 5.0}
+    x = torch.arange(6.0)[None, :, None].repeat(1, 1, 3)
+    gone = torch.tensor([[0, 1, 1], [1, 1, 1], [1, 0, 1], [0, 0, 1], [0, 1, 1], [1, 0, 1]], dtype=torch.bool)[None]
+    assert fill(x, gone)[0].T.tolist() == [[0, 0, 0, 3, 4, 4], [2, 2, 2, 3, 3, 5], [0] * 6]
+
+
+def test_parts():
+    """The parts of a forecast add up to the forecast."""
+    torch.manual_seed(0)
+    t = torch.arange(3000)
+    x = torch.sin(2 * np.pi * t / 24)[:, None] + torch.randn(3000, 4).cumsum(0) * 0.02 + 0.2 * torch.randn(3000, 4)
+    x[5:, 1] += 0.8 * (x[:-5, 0] - torch.sin(2 * np.pi * t[:-5] / 24))
+    model = TMamba(96, 48, 4, 24, d_state=4, d_model=32).identify(x[:2400], t[:2400]).eval()
+    for stream in model.streams:                                         # parts that start at zero
+        torch.nn.init.normal_(stream.exchange.size, 0, 0.1)
+        for p in stream.selection.parameters():
+            p.data.add_(0.02 * torch.randn_like(p))
+    model.belief.copy_(torch.linspace(0, 1, 4)) if isinstance(model.belief, torch.Tensor) and model.belief.numel() == 4 else None
+    window, clock = torch.stack([x[s: s + 96] for s in (2400, 2500)]), torch.tensor([2400, 2500])
+    with torch.no_grad():
+        terms, y = parts(model, window, clock), model(window, clock)
+    assert set(terms) == {"level", "calendar", "free response", "relations", "selection"} and all(v.abs().max() > 1e-3 for v in terms.values())
+    assert (sum(terms.values()) - y).abs().max() < 1e-4
+
+
+if __name__ == "__main__":
+    for name, test in list(globals().items()):
+        if name.startswith("test_"):
+            test()
+            print("ok ", name)
