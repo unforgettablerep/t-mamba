@@ -279,7 +279,8 @@ ETTh2 和 ETTm2 前两段的误差很大，是因为有一个变量在最早几�
 | `efficiency.jsonl` | 参数量、每步耗时、内存。每行一个单独的进程，机器上不跑别的程序，每个模型测两遍 | `python scripts/efficiency.py OLinear --data ETTm1 --pred_len 96 --threads 4 --out results/efficiency.jsonl` |
 | `scaling.jsonl` | 同上，只用 Traffic 的前 N 个传感器 | `… --data Traffic --variates 100` |
 | `robustness.jsonl` | 测试窗口加噪声、缺失、尖峰之后的误差；模型在干净数据上训练 | `python scripts/robustness.py OLinear --data ETTm1 --pred_len 96 --weights w.pt --out results/robustness.jsonl` |
-| `robustness_variates.jsonl` | Weather 上每个变量各自的误差，干净窗口和噪声 0.5 | `python scripts/robustness.py OLinear --data Weather --pred_len 96 --weights w.pt --each results/robustness_variates.jsonl` |
+| `robustness_variates.jsonl` | Weather 上每个变量各自的误差，干净窗口和噪声 0.5。带 `same` 的一行：气温（1）和位温（2）加的是同一份噪声 | `python scripts/robustness.py OLinear --data Weather --pred_len 96 --weights w.pt --each results/robustness_variates.jsonl`，对照加 `--same 1 2` |
+| `robustness_parts.jsonl` | 噪声 0.5 经过 T-Mamba 的每个部分传到预测里的量，每个变量一个数，各部分之和是预测变化的均方 | `python scripts/robustness.py T-Mamba --data Weather --pred_len 96 --weights w.pt --parts results/robustness_parts.jsonl` |
 | `cases/*.json` | 单个变量的预测、T-Mamba 各部分的贡献，以及全部窗口上的误差 | `python scripts/case_study.py --data ETTm2 --variate 6 --weights T-Mamba=a.pt OLinear=b.pt … --out results/cases/ETTm2.json` |
 
 ### 基线的误差

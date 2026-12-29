@@ -51,6 +51,20 @@ def evaluate(model, data, add=None, gone=None, device="cpu", each=False):
     return total / len(starts)
 
 
+@torch.no_grad()
+def passed_on(model, data, add, device="cpu"):
+    """T-Mamba: mean over windows and steps of (change of a part) x (change of the forecast) if `add` is added to the series, for every variate {part: [N]}.  The sum of the parts is the mean squared change of the forecast"""
+    from case_study import parts
+    starts, total = data.starts["test"], {}
+    for some, x, _, t in windows(data, starts, device):
+        clean, noisy = parts(model, x, t), parts(model, x + add[torch.as_tensor(some)[:, None] + torch.arange(data.seq_len)].to(device), t)
+        change = {k: noisy[k] - clean[k] for k in clean}
+        whole = sum(change.values())
+        for k, v in change.items():
+            total[k] = total.get(k, 0) + (v * whole).mean(1).double().sum(0).cpu().numpy()
+    return {k: v / len(starts) for k, v in total.items()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("model", choices=NAMES)
@@ -60,6 +74,8 @@ def main():
     parser.add_argument("--weights", required=True)
     parser.add_argument("--out", default="", help="append the results to this file; nothing is done if they are there already")
     parser.add_argument("--each", default="", help="only append the errors of every variate, clean and with the strongest noise, to this file")
+    parser.add_argument("--same", type=int, nargs="+", default=[], help="with --each: these variates get one and the same noise, and only the errors with noise are written")
+    parser.add_argument("--parts", default="", help="T-Mamba: only append how much of the strongest noise every part of the model passes on to the forecast of every variate to this file")
     places(parser)
     args = parser.parse_args()
     prepare(args)
@@ -72,10 +88,17 @@ def main():
     model.load_state_dict(torch.load(args.weights, map_location=args.device))
     model.eval()
     rows = []
+    if args.parts:
+        shares = passed_on(model, data, disturbance("noise", 0.5, tuple(data.x.shape))[0], args.device)
+        with open(args.parts, "a") as f:
+            return f.write(json.dumps(dict(model=args.model, data=args.data, pred_len=args.pred_len, seed=args.seed, kind="noise", level=0.5, parts={k: v.round(5).tolist() for k, v in shares.items()})) + "\n")
     if args.each:
-        for kind, level in (LEVELS[0], ("noise", 0.5)):
-            mse, mae = evaluate(model, data, *disturbance(kind, level, tuple(data.x.shape)), args.device, each=True).round(4).tolist()
-            rows.append(dict(model=args.model, data=args.data, pred_len=args.pred_len, seed=args.seed, kind=kind, level=level, mse=mse, mae=mae))
+        for kind, level in (LEVELS[0], ("noise", 0.5))[1 if args.same else 0:]:
+            add, gone = disturbance(kind, level, tuple(data.x.shape))
+            if args.same:
+                add[:, args.same] = add[:, args.same[:1]]
+            mse, mae = evaluate(model, data, add, gone, args.device, each=True).round(4).tolist()
+            rows.append(dict(model=args.model, data=args.data, pred_len=args.pred_len, seed=args.seed, kind=kind, level=level, **(dict(same=args.same) if args.same else {}), mse=mse, mae=mae))
         with open(args.each, "a") as f:
             return f.write("".join(json.dumps(r) + "\n" for r in rows))
     for kind, level in LEVELS:

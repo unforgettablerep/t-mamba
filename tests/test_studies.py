@@ -9,7 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, "..", "scripts"), os.path.join(HERE, "..")]
 import baselines
 from case_study import parts
-from robustness import disturbance, evaluate, fill
+from robustness import disturbance, evaluate, fill, passed_on
 from tmamba import TMamba
 from tmamba.data import Series
 
@@ -64,8 +64,8 @@ def test_errors():
     assert np.allclose(whole, [e.square().mean(), e.abs().mean()], rtol=1e-5)
 
 
-def test_parts():
-    """The parts of a forecast add up to the forecast."""
+def example():
+    """-> a small T-Mamba in which every part does something, and the series it was identified on"""
     torch.manual_seed(0)
     t = torch.arange(3000)
     x = torch.sin(2 * np.pi * t / 24)[:, None] + torch.randn(3000, 4).cumsum(0) * 0.02 + 0.2 * torch.randn(3000, 4)
@@ -76,11 +76,32 @@ def test_parts():
         for p in stream.selection.parameters():
             p.data.add_(0.02 * torch.randn_like(p))
     model.belief.copy_(torch.linspace(0, 1, 4)) if isinstance(model.belief, torch.Tensor) and model.belief.numel() == 4 else None
+    return model, x
+
+
+def test_parts():
+    """The parts of a forecast add up to the forecast."""
+    model, x = example()
     window, clock = torch.stack([x[s: s + 96] for s in (2400, 2500)]), torch.tensor([2400, 2500])
     with torch.no_grad():
         terms, y = parts(model, window, clock), model(window, clock)
     assert set(terms) == {"level", "calendar", "free response", "relations", "selection"} and all(v.abs().max() > 1e-3 for v in terms.values())
     assert (sum(terms.values()) - y).abs().max() < 1e-4
+
+
+def test_passed_on():
+    """What the parts pass on of a disturbance adds up to the mean squared change of the forecast of every variate."""
+    model, x = example()
+    data = Series(x.numpy(), np.arange(3000), 24, 96, 48, (2000, 2400, 3000))
+    add, _ = disturbance("noise", 0.5, tuple(data.x.shape))
+    shares = passed_on(model, data, add)
+    change = 0
+    with torch.no_grad():
+        for s in data.starts["test"]:
+            window, clock = data.x[None, s: s + 96], torch.as_tensor(data.clock[s: s + 1])
+            change = change + (model(window + add[None, s: s + 96], clock) - model(window, clock)).square().mean((0, 1))
+    assert set(shares) == {"level", "calendar", "free response", "relations", "selection"}
+    assert np.allclose(sum(shares.values()), (change / len(data.starts["test"])).numpy(), rtol=1e-3)
 
 
 if __name__ == "__main__":
