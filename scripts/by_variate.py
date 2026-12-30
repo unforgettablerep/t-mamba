@@ -46,7 +46,7 @@ def main():
         path, _, change = item.partition("|")
         change = {k.strip(): ast.literal_eval(v) for k, v in (c.split("=", 1) for c in change.split(";") if c.strip())}
         model = TMamba(96, args.pred_len, data.n_vars, data.day_len, **change)
-        model.load_state_dict(torch.load(path))
+        model.load_state_dict(torch.load(path, map_location="cpu"))
         mse, mae = errors(model.eval(), data, args.part)
         largest = mse.argsort(descending=True)[: args.top].tolist()
         print(f"{item}: MSE {mse.mean():.4f}  MAE {mae.mean():.4f}")

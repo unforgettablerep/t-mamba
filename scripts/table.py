@@ -6,11 +6,14 @@
     python scripts/table.py results/benchmark.jsonl results/ablation.jsonl --variants    change against the full model
     python scripts/table.py results/benchmark.jsonl results/noaa.jsonl --found           what the training parts contain
     python scripts/table.py results/rolling.jsonl --rolling      errors of the folds of scripts/rolling.py
+    python scripts/table.py results/efficiency.jsonl --efficiency    size, time and memory of the models, median of the measurements
+    python scripts/table.py results/robustness.jsonl --robustness    errors on clean windows and their change on disturbed ones
 """
 import argparse
 import collections
 import json
 import math
+import statistics
 
 NAMES = ("ETTh1", "ETTh2", "ETTm1", "ETTm2", "Weather", "Exchange", "ECL", "Traffic", "Solar", "PEMS04", "PEMS08")
 HORIZONS = {name: (12, 24, 48, 96) if name.startswith("PEMS") else (24, 48, 96) if name == "NOAA" else (96, 192, 336, 720)
@@ -65,16 +68,17 @@ def average(cells, name, part=""):
 
 def variants(runs, own, name, only, horizon, chosen=()):
     """errors of the full model and their change when only one stream is used or a part is removed; variants that were not run on all of the
-    data sets are left out"""
+    data sets are not shown, but named below the table"""
     alone = {f"{part} only": {key: {seed: dict(r, **r[part]) for seed, r in cell.items()} for key, cell in own.items()} for part in ("carried", "reset")}
     keys = sorted((key for key in own if (not only or key[0] in only) and (horizon is None or key[1] == HORIZONS[key[0]][horizon])
                    and any(key in cells for model, cells in runs.items() if model != name and (not chosen or model in chosen))),
                   key=lambda key: (list(HORIZONS).index(key[0]), key[1]))
-    table = [["", *(f"{data}-{h}" for data, h in keys), "mean"]]
+    table, missing = [["", *(f"{data}-{h}" for data, h in keys), "mean"]], []
     others = {**alone, **{model: cells for model, cells in runs.items() if model != name}}
     for model, cells in [(name, own), *((model, cells) for model, cells in others.items() if not chosen or model in chosen)]:
         seeds = [sorted(set(own[key]) & set(cells.get(key, {}))) for key in keys]
         if not all(seeds):
+            missing.append(f"{model} ({seeds.count([])} of {len(keys)})")
             continue
         a, b = ([[mean([c[key][s][k] for s in some]) for k in ("mse", "mae")] for key, some in zip(keys, seeds)] for c in (cells, own))
         change = [[u / v for u, v in zip(*pair)] for pair in zip(a, b)]
@@ -86,6 +90,8 @@ def variants(runs, own, name, only, horizon, chosen=()):
     print("| " + " | ".join(table[0]) + " |\n|" + "---|" * len(table[0]))
     for row in table[1:]:
         print("| " + " | ".join(row) + " |")
+    if missing:
+        print("\nnot shown, because results are missing: " + ", ".join(missing))
 
 
 def rolling(paths):
@@ -107,6 +113,42 @@ def rolling(paths):
         print(f"| {data} | | mean | | " + " | ".join("{} / {} ({} / {})".format(*c) for c in change) + " |")
 
 
+def groups(paths, *keys):
+    """records of the files as {first key: {second key: … [records]}}, in the order of the files"""
+    out = collections.OrderedDict()
+    for path in paths:
+        with open(path) as f:
+            for r in map(json.loads, f):
+                node, names = out, [tuple(r.get(k) for k in key) if isinstance(key, tuple) else r[key] for key in keys]
+                for name in names[:-1]:
+                    node = node.setdefault(name, collections.OrderedDict())
+                node.setdefault(names[-1], []).append(r)
+    return out
+
+
+def efficiency(paths):
+    """one table per data set and machine, medians over the measurements"""
+    for (data, n, horizon, batch, threads, gpu), models in groups(paths, ("data", "n_vars", "pred_len", "batch", "threads", "gpu"), "model").items():
+        print(f"\n{data}, {n} variates, {horizon} steps ahead, batches of {batch} windows, {gpu or f'{threads} CPU threads'}\n")
+        print("| model | parameters | training step | forecast | memory, training | memory, forecast | closed form | measurements |\n" + "|---" * 8 + "|")
+        for model, some in models.items():
+            middle = {k: statistics.median(r[k] for r in some) for k in ("train_ms", "forecast_ms", "train_mb", "forecast_mb", "closed_s") if k in some[0]}
+            print(f"| {model} | {some[0]['params'] / 1e6:.3f} M | {middle['train_ms']:.1f} ms | {middle['forecast_ms']:.1f} ms | {middle['train_mb']:.0f} MB | "
+                  f"{middle['forecast_mb']:.0f} MB | " + (f"{middle['closed_s']:.0f} s" if "closed_s" in middle else "") + f" | {len(some)} |")
+
+
+def robustness(paths):
+    """MSE / MAE averaged over the seeds and then over the horizons, and how much they change under every disturbance"""
+    for data, models in groups(paths, "data", "model", ("kind", "level"), "pred_len").items():
+        levels = [key for key in next(iter(models.values())) if key[0] != "clean"]
+        print(f"\n{data}\n\n| model | horizons | clean | " + " | ".join(f"{kind} {level:g}" for kind, level in levels) + " |\n" + "|---" * (len(levels) + 3) + "|")
+        for model, cells in models.items():
+            errors = {key: [mean([mean([r[k] for r in some]) for some in by.values()]) for k in ("mse", "mae")] for key, by in cells.items()}
+            clean = errors["clean", 0.0]
+            print(f"| {model} | {len(cells['clean', 0.0])} | {clean[0]:.3f} / {clean[1]:.3f} | "
+                  + " | ".join("{:+.1f} % / {:+.1f} %".format(*(100 * (a / b - 1) for a, b in zip(errors[key], clean))) for key in levels) + " |")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("files", nargs="+")
@@ -118,10 +160,13 @@ def main():
     parser.add_argument("--only", nargs="+", default=[], help="with --variants: only these variants")
     parser.add_argument("--found", action="store_true")
     parser.add_argument("--rolling", action="store_true")
+    parser.add_argument("--efficiency", action="store_true")
+    parser.add_argument("--robustness", action="store_true")
     parser.add_argument("--model", default="T-Mamba")
     args = parser.parse_args()
-    if args.rolling:
-        return rolling(args.files)
+    for name, show in (("rolling", rolling), ("efficiency", efficiency), ("robustness", robustness)):
+        if getattr(args, name):
+            return show(args.files)
     runs = load(args.files)
     own = runs[args.model]
     if args.found:

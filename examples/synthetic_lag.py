@@ -119,10 +119,11 @@ def main():
     parser.add_argument("--regimes", nargs="+", default=["fixed", "drift"])
     parser.add_argument("--out", help="append the results to this .jsonl file")
     parser.add_argument("--track", help="write the true and the selected delays of the drifting series to this file")
+    parser.add_argument("--device", default="cpu", help="for the training")
     args = parser.parse_args()
     torch.set_num_threads(1)
     torch.set_flush_denormal(True)
-    tracks = {}
+    tracks, records = {}, []
     for regime in args.regimes:
         results = {}
         for seed in args.seeds:
@@ -131,19 +132,21 @@ def main():
             for name, change in VARIANTS.items():
                 torch.manual_seed(seed)
                 model = TMamba(L, H, data.n_vars, data.day_len, **change)
-                fit(model, data, seed=seed, verbose=False)
+                fit(model, data, seed=seed, device=args.device, verbose=False)
+                model.cpu()
                 results.setdefault(name, []).append(test(model, data, np.where(leader >= 0)[0]))
                 if regime == "drift" and name == "T-Mamba":
                     tracks[seed] = track(model, data, delay, leader)
             results.setdefault("best possible", []).append(optimum(x, delay, leader))
             for name, values in results.items():
                 print(f"{regime:6s} seed {seed} {name:28s} MSE {values[-1]:.3f}   mean so far {np.mean(values):.3f}", flush=True)
-                if args.out:
-                    with open(args.out, "a") as f:
-                        f.write(json.dumps(dict(model=name, data=regime, seed=seed, mse=round(values[-1], 4))) + "\n")
+                records.append(dict(model=name, data=regime, seed=seed, mse=round(values[-1], 4)))
     if args.track:
         with open(args.track, "w") as f:
             json.dump(tracks, f)
+    if args.out:                                                         # at the end: nothing is left of an interrupted run
+        with open(args.out, "a") as f:
+            f.writelines(json.dumps(r) + "\n" for r in records)
 
 
 if __name__ == "__main__":

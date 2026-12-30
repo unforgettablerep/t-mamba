@@ -2,6 +2,7 @@
 
     python scripts/benchmark.py --data_dir dataset --seeds 0 1 2 --jobs 4 --out results/benchmark.jsonl
     python scripts/benchmark.py --data_dir dataset --data ETTm1 Weather --set "leadlag=False" --name "no lead-lag" --horizons 1
+    python scripts/benchmark.py --data_dir dataset --seeds 0 1 2 --device cuda --out results/gpu/benchmark.jsonl --save_dir weights
 
 Results that are already in the output file are skipped, so an interrupted run can be continued.
 """
@@ -31,6 +32,7 @@ def main():
     parser.add_argument("--set", default="", help='ablations only, e.g. "leadlag=False"')
     parser.add_argument("--name", default="T-Mamba")
     parser.add_argument("--out", default="results/benchmark.jsonl")
+    parser.add_argument("--save_dir", default="", help="also write the weights to this folder: NAME_DATA_HORIZON_SEED.pt")
     args = parser.parse_args()
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
     done = set()
@@ -40,6 +42,8 @@ def main():
     todo = [(name, horizon, seed) for seed in args.seeds for name in args.data for horizon in HORIZONS[name][: args.horizons]]
     todo = [job for job in todo if (args.name, *job) not in done]
     running, failed = [], 0
+    for folder in (os.path.dirname(args.out), args.save_dir):
+        os.makedirs(folder or ".", exist_ok=True)
     while todo or running:
         while todo and len(running) < args.jobs:
             name, horizon, seed = todo.pop(0)
@@ -47,6 +51,8 @@ def main():
                        "--data_dir", os.path.abspath(args.data_dir), "--out", os.path.abspath(args.out), "--device", args.device,
                        "--epochs", str(args.epochs), "--steps", str(args.steps), "--threads", str(args.threads), "--name", args.name,
                        "--set", args.set]
+            if args.save_dir:
+                command += ["--save", os.path.join(os.path.abspath(args.save_dir), f"{args.name}_{name}_{horizon}_{seed}.pt")]
             running.append((name, horizon, seed, subprocess.Popen(command, cwd=root)))
         time.sleep(1)
         for job in list(running):

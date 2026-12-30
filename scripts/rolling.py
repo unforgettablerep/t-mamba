@@ -35,19 +35,24 @@ def main():
     parser.add_argument("--data_dir", default="dataset")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--threads", type=int, default=0, help="CPU threads, 0: as torch decides")
+    parser.add_argument("--device", default="cpu")
     parser.add_argument("--set", default="", help="as in tmamba.train")
     parser.add_argument("--name", default="T-Mamba")
-    parser.add_argument("--out", default="")
+    parser.add_argument("--out", default="", help="append the result to this file; nothing is done if it is there already")
     args = parser.parse_args()
+    if args.out and os.path.exists(args.out):
+        with open(args.out) as f:
+            if any((r["model"], r["data"], r["pred_len"], r["fold"], r["seed"]) == (args.name, args.data, args.pred_len, args.fold, args.seed) for r in map(json.loads, f)):
+                return print("skipped", args.name, args.data, args.pred_len, args.fold, args.seed)
     if args.threads:
         torch.set_num_threads(args.threads)
     torch.set_flush_denormal(True)
     data = load_fold(args.data, args.data_dir, 96, args.pred_len, args.fold)
     torch.manual_seed(args.seed)
     change = {k.strip(): ast.literal_eval(v) for k, v in (item.split("=", 1) for item in args.set.split(";") if item.strip())}
-    mirror = change.pop("mirror", 1000)
+    mirror, model = change.pop("mirror", 1000), TMamba(96, args.pred_len, data.n_vars, data.day_len, **change)
     result = dict(model=args.name, data=args.data, pred_len=args.pred_len, fold=args.fold, seed=args.seed,
-                  **fit(TMamba(96, args.pred_len, data.n_vars, data.day_len, **change), data, mirror=mirror, seed=args.seed, verbose=False))
+                  **fit(model, data, mirror=mirror, seed=args.seed, device=args.device, verbose=False))
     print(json.dumps(result))
     if args.out:
         with open(args.out, "a") as f:

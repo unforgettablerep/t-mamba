@@ -1,4 +1,4 @@
-"""Trains the baselines of the efficiency, robustness and case studies on the CPU, with the windows and the errors of tmamba.
+"""Trains the baselines of the efficiency, robustness and case studies with the windows and the errors of tmamba.
 
 The model classes are not part of this repository.  They are loaded from local copies of the official code:
 
@@ -10,8 +10,8 @@ The model classes are not part of this repository.  They are loaded from local c
 
 Every model keeps its own loss, learning rate, schedule and early stopping.  DLinear gets windows with mean 0 and standard deviation 1.
 The other baselines normalize their windows themselves, the official DLinear does not: it is called DLinear-raw here.  The Mamba layers
-of S-Mamba are those of this file: the parameters, start values and results of mamba_ssm.Mamba, with a compiled scan (mamba1_cpu.cpp)
-instead of the CUDA kernel; on a GPU PyTorch operators do the scan, which is slow.
+of S-Mamba are those of the official package mamba_ssm with its CUDA kernel on a GPU.  On the CPU, where this package does not run, they are
+those of this file: the same parameters, start values and results, with a compiled scan (mamba1_cpu.cpp).  Weights fit both.
 """
 import argparse
 import copy
@@ -39,7 +39,7 @@ from tmamba.model import TMamba                                          # noqa:
 NAMES = ("T-Mamba", "OLinear", "S-Mamba", "iTransformer", "TimeMixer", "PatchTST", "DLinear", "DLinear-raw")
 START = dict(ETTh1="2016-07-01 00:00", ETTh2="2016-07-01 00:00", ETTm1="2016-07-01 00:00", ETTm2="2016-07-01 00:00", Weather="2020-01-01 00:10",
              ECL="2016-07-01 02:00", Traffic="2016-07-01 02:00", Exchange="1990-01-01 00:00")          # date of the first row
-WHERE = dict(code="", olinear="", cache="")                              # local copies of the official code; folder for the bases of OLinear
+WHERE = dict(code="", olinear="", cache="", device="cpu")                # local copies of the official code; folder for the bases of OLinear
 
 
 # ---------------------------------------------------------------------------------------------------------------- Mamba-1 on the CPU
@@ -47,7 +47,10 @@ def _kernel():
     source, library = os.path.join(HERE, "mamba1_cpu.cpp"), os.path.join(HERE, "_mamba1_cpu.so")
     if not os.path.exists(library) or os.path.getmtime(library) < os.path.getmtime(source):
         temporary = f"{library}.{os.getpid()}"
-        subprocess.run(["g++", "-Ofast", "-march=native", "-fopenmp", "-shared", "-fPIC", "-Wno-psabi", source, "-o", temporary], check=True)
+        try:
+            subprocess.run(["g++", "-Ofast", "-march=native", "-fopenmp", "-shared", "-fPIC", "-Wno-psabi", source, "-o", temporary], check=True)
+        except (OSError, subprocess.CalledProcessError):                 # no compiler: PyTorch operators do the scan
+            return None
         os.replace(temporary, library)
     lib = ctypes.CDLL(library)
     lib.scan_fwd.argtypes = [ctypes.c_long] + [ctypes.c_int] * 3 + [ctypes.c_void_p] * 6
@@ -117,6 +120,17 @@ class Mamba(nn.Module):
 
 
 KERNEL = None if os.environ.get("TMAMBA_NO_CPP") else _kernel()
+
+
+def mamba_ssm():
+    """what the code of S-Mamba imports as mamba_ssm: on a GPU the official package, on the CPU or if it is missing the layer of this file"""
+    if WHERE["device"].startswith("cuda"):
+        try:
+            importlib.import_module("selective_scan_cuda")               # its compiled kernel, the reason for using it
+            return importlib.import_module("mamba_ssm")
+        except ImportError as e:
+            return types.SimpleNamespace(Mamba=Mamba, missing=str(e))
+    return types.SimpleNamespace(Mamba=Mamba)
 
 
 # ------------------------------------------------------------------------------------------------------------------------ the models
@@ -191,6 +205,8 @@ def olinear(data, name, **options):
                               Q_chan_indep=0, q_mat_file=basis(data, data.seq_len, name), q_out_mat_file=basis(data, data.pred_len, name), Q_MAT_file="",
                               Q_OUT_MAT_file="", root_path="", temp_patch_len=16, temp_stride=8, CKA_flag=0, **options)
     model = net.Model(c)
+    for key in ("Q_mat", "Q_out_mat"):                                   # its code puts them on the first GPU of the machine, whatever the device is; as buffers they follow the model
+        model.register_buffer(key, model.__dict__.pop(key).cpu(), persistent=False)
     model.forward = (lambda f: lambda x, *_: f(x))(model.forward)
     forget()
     sys.path.remove(WHERE["olinear"])
@@ -229,7 +245,10 @@ def build(name, data, data_name, large=None, **change):
     options = dict(recipe(name, data, data_name, large)[0], **change)
     if name == "OLinear":
         return olinear(data, data_name, **options)
-    sys.modules.setdefault("mamba_ssm", types.SimpleNamespace(Mamba=Mamba))
+    if "mamba_ssm" not in sys.modules:                                   # before the first model: importing one of them may import all
+        sys.modules["mamba_ssm"] = mamba_ssm()
+    if name == "S-Mamba" and hasattr(sys.modules["mamba_ssm"], "missing"):
+        print("S-Mamba runs without the CUDA kernel of mamba_ssm:", sys.modules["mamba_ssm"].missing, "\nIts errors are valid, but its time and memory are those of a loop of PyTorch operators", file=sys.stderr, flush=True)
     sys.modules.setdefault("reformer_pytorch", types.SimpleNamespace(LSHSelfAttention=None))           # imported there, but not used here
     if WHERE["code"] not in sys.path:
         sys.path.append(WHERE["code"])
@@ -312,7 +331,7 @@ def places(parser):
 
 
 def prepare(args):
-    WHERE.update(code=args.code, olinear=args.olinear, cache=args.cache)
+    WHERE.update(code=args.code, olinear=args.olinear, cache=args.cache, device=args.device)
     torch.set_num_threads(args.threads)
     torch.set_flush_denormal(True)
 

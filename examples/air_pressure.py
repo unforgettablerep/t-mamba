@@ -24,11 +24,11 @@ from tmamba.noaa import STATIONS
 from tmamba.train import fit
 
 
-def train(data, seed=0, **change):
+def train(data, seed=0, device="cpu", **change):
     torch.manual_seed(seed)
     model = TMamba(data.seq_len, data.pred_len, data.n_vars, data.day_len, **change)
-    result = fit(model, data, seed=seed, verbose=False)
-    return model.eval(), result
+    result = fit(model, data, seed=seed, device=device, verbose=False)
+    return model.cpu().eval(), result
 
 
 @torch.no_grad()
@@ -60,13 +60,14 @@ def main():
     parser.add_argument("--pred_len", type=int, default=48)
     parser.add_argument("--seeds", type=int, nargs="+", default=[0])
     parser.add_argument("--out", help="write shares and gains to this .json file")
+    parser.add_argument("--device", default="cpu", help="for the training")
     args = parser.parse_args()
     torch.set_flush_denormal(True)
     data, names = load("NOAA", args.data_dir, 96, args.pred_len), list(STATIONS)
     size, both, shown = 0, [], data.batch(data.starts["test"][::29])
     for seed in args.seeds:
-        model, result = train(data, seed)
-        alone, other = train(data, seed, leadlag=False, exchange=False)
+        model, result = train(data, seed, args.device)
+        alone, other = train(data, seed, args.device, leadlag=False, exchange=False)
         print(f"seed {seed}: test MSE {result['mse']}, MAE {result['mae']}; without relations MSE {other['mse']}, MAE {other['mae']}", flush=True)
         size = size + contributions(model, shown[0], shown[2])
         both.append((errors(model, data), errors(alone, data)))

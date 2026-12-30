@@ -216,7 +216,7 @@ pip install -r requirements.txt            # torch 和 numpy；有 g++ 时会自
 python -m tmamba.data --data_dir dataset   # 列出找到的数据集；加 --convert 另存一份读得更快的副本
 
 python -m tmamba.train --data ETTm1 --pred_len 96 --data_dir dataset
-python -m tmamba.train --data Traffic --pred_len 720 --data_dir dataset --device cuda
+python -m tmamba.train --data Traffic --pred_len 720 --data_dir dataset --device cuda      # 其余脚本也有 --device
 python -m tmamba.train --data Weather --pred_len 96 --data_dir dataset --save weather.pt   # 保存权重，用 load_state_dict 读回
 
 python scripts/benchmark.py --data_dir dataset --jobs 4 --out results/benchmark.jsonl      # 整个基准
@@ -239,7 +239,34 @@ python scripts/robustness.py OLinear --data ETTm1 --pred_len 96 $BASE --weights 
 python scripts/case_study.py --data ETTm1 --variate 0 $BASE --weights T-Mamba=tmamba.pt OLinear=olinear.pt --out case.json  # 单个变量的预测，以及 T-Mamba 各部分的贡献
 ```
 
-这些脚本都有 `--device`，但只在 CPU 上测试过。S-Mamba 用到的 Mamba-1 层在 CPU 上没有官方的快速实现，`scripts/mamba1_cpu.cpp` 补上了这一块（和 PyTorch 算子版的输出、梯度一致，见 `tests/test_studies.py`），否则速度比较对它不公平。
+S-Mamba 用到的 Mamba-1 层在 CPU 上没有官方的快速实现，`scripts/mamba1_cpu.cpp` 补上了这一块（和 PyTorch 算子版的输出、梯度一致，见 `tests/test_studies.py`），否则速度比较对它不公平。在 GPU 上它用官方的 `mamba_ssm`。
+
+### 在 GPU 上跑全部实验
+
+`scripts/gpu.sh` 依次跑完整个基准和所有研究，数据集、预测长度和各项设置与 [results/README.md](results/README.md) 里的相同。结果写到 `results/gpu/`，不和仓库里 CPU 上的记录混在一起。
+
+```bash
+mkdir -p dataset && ln -s /你的数据目录 dataset/raw           # 数据已经在别处时建一个链接就行，子目录随意
+python -m tmamba.data --data_dir dataset --convert            # 列出找到的数据集，在 dataset/ 里另存一份读得更快的副本，不改原文件
+export DATA=dataset CODE=../baselines OLINEAR=../OLinear      # 就是上面的 --data_dir、--code、--olinear
+bash scripts/gpu.sh check                                     # 先做这一步：GPU、自检、数据文件，每个模型在 GPU 上训练两步
+bash scripts/gpu.sh                                           # 全部；也可以只跑几部分，例如 bash scripts/gpu.sh benchmark efficiency tables
+```
+
+- 各部分是 `check benchmark baselines efficiency ablation robustness sensitivity cases extras tables`，脚本开头有说明。已有的结果会跳过，中断后重新运行同一条命令就接着跑。某条命令失败不影响其他命令，脚本最后会列出失败的命令。`PRINT=1 bash scripts/gpu.sh` 只列出全部命令（四百多条），不执行；后面加部分的名字就只列出那几部分。
+- `JOBS`（默认 4）是同时训练的任务数，显存不够就调小；`THREADS`（默认 1）是每个任务的 CPU 线程数。T-Mamba 的闭式辨识始终在 CPU 上算，所以 CPU 核数也决定总时间。
+- 效率实验（`efficiency`）进行时，GPU 上不要有别的程序。
+- 只有 S-Mamba 需要官方的 `mamba_ssm`（带 CUDA 核）。没有它时 S-Mamba 的误差仍然有效，但训练慢得多、更占显存，耗时不是它真实的水平；脚本会提示，并在效率的记录里标成 `S-Mamba (PyTorch)`。在 Python 3.12、torch 2.8.0（CUDA 12.8）上这样安装：
+
+  ```bash
+  conda install -c conda-forge cuda-nvcc=12.8 && conda deactivate && conda activate 环境名       # 编译器；大版本要和 torch 的 CUDA 一致
+  pip install einops setuptools wheel packaging ninja "transformers<5"                         # transformers 5 里没有 mamba_ssm 2.2.6 要导入的名字
+  CUDA_HOME=$CONDA_PREFIX MAMBA_FORCE_BUILD=TRUE pip install mamba-ssm==2.2.6.post3 --no-build-isolation      # 编译要几十分钟；2.3.2 要求的 triton 和 torch 2.8 冲突
+  python -c "import torch, selective_scan_cuda, mamba_ssm"                                     # 没有输出就是装好了
+  ```
+
+  不加 `MAMBA_FORCE_BUILD=TRUE` 时，它先到 GitHub 上找现成的安装包，找不到再编译，连不上 GitHub 就报错。
+- 开发这个仓库时没有 GPU：`mamba_ssm` 编译过、也和这里的实现对照过，但 `--device cuda` 的代码只在 CPU 上用模拟的设备检查过。所以请先运行 `check`。
 
 整个基准（44 个任务）在 4 核 CPU 上同时跑 4 个、每个 1 线程，约 4.9 小时；单个任务从 121 秒到 143 分钟。
 用 1 个线程（`--threads 1`，`scripts/benchmark.py` 的默认值）时，结果基本可以重复：同一台机器上重跑 32 个任务，31 个的误差四位小数完全相同，只有 ECL 的 MSE 和 MAE 各差 0.0001。多线程时舍入顺序不固定，误差也可能在第四位小数上变动。

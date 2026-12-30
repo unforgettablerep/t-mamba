@@ -1,4 +1,5 @@
-"""Self checks (less than a minute on a CPU):  python tests/test_tmamba.py"""
+"""Self checks (about a minute on a CPU):  python tests/test_tmamba.py"""
+import copy
 import math
 import os
 import sys
@@ -313,6 +314,31 @@ def test_model():
     (model(x, t0) - y).abs().mean().backward()
     missing = [name for name, p in model.named_parameters() if p.grad is None]
     assert not missing, missing
+
+
+def test_gpu():
+    """On a GPU the model is the same function with the same gradients, and the training runs there and reports errors in the same way."""
+    if not torch.cuda.is_available():
+        return print("no GPU: test_gpu is skipped")
+    d, t = leaders(3000), torch.arange(3000)
+    torch.manual_seed(0)
+    model = TMamba(96, 48, 4, 24, **SMALL).identify(d[:2400], t[:2400])
+    for stream in model.streams:                                         # parts that start at zero
+        for p in [stream.exchange.size, *stream.selection.parameters()]:
+            p.data.add_(0.05 * torch.randn_like(p))
+    x, t0, results = d.unfold(0, 96, 1)[2400:2800:20].transpose(1, 2), t[2400:2800:20], []
+    for device in ("cpu", "cuda"):
+        one = copy.deepcopy(model).to(device).eval()                     # no dropout: the random numbers of the devices differ
+        y = one(x.to(device), t0.to(device))
+        (y * torch.linspace(-1, 1, y.numel(), device=device).view_as(y)).sum().backward()
+        results.append([y.detach().cpu()] + [p.grad.cpu() for p in one.parameters()])
+    worst = max((a - b).abs().max().item() / (a.abs().max().item() + 1e-6) for a, b in zip(*results))
+    assert worst < 1e-2, worst
+    data = Series(d[:2400].numpy(), np.arange(2400), 24, 96, 48, (1680, 1920, 2400))
+    model = TMamba(96, 48, 4, 24, **SMALL)
+    result = fit(model, data, epochs=2, steps=20, device="cuda", verbose=False)
+    mse, mae = evaluate(model.cpu(), data, "test")[:, 0].mean(1).tolist()
+    assert abs(mse - result["mse"]) < 1e-3 and abs(mae - result["mae"]) < 1e-3, (mse, mae, result)
 
 
 def test_constant_window():

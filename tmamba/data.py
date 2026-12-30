@@ -47,7 +47,7 @@ def parse_date(text):
 def find(name, root):
     """path of the file of a data set anywhere below `root`, the fast copy first"""
     for known in (f"{name}.npz", *FILES[name][0]):
-        for folder, _, files in sorted(os.walk(root)):
+        for folder, _, files in sorted(os.walk(root, followlinks=True)):
             if known in files:
                 return os.path.join(folder, known)
     raise FileNotFoundError(f"none of {FILES[name][0]} below {root}")

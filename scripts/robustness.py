@@ -72,16 +72,17 @@ def main():
     parser.add_argument("--pred_len", type=int, required=True)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--weights", required=True)
-    parser.add_argument("--out", default="", help="append the results to this file; nothing is done if they are there already")
+    parser.add_argument("--out", default="", help="append the results to this file; as with --each and --parts nothing is done if they are there already")
     parser.add_argument("--each", default="", help="only append the errors of every variate, clean and with the strongest noise, to this file")
     parser.add_argument("--same", type=int, nargs="+", default=[], help="with --each: these variates get one and the same noise, and only the errors with noise are written")
     parser.add_argument("--parts", default="", help="T-Mamba: only append how much of the strongest noise every part of the model passes on to the forecast of every variate to this file")
     places(parser)
     args = parser.parse_args()
     prepare(args)
-    if args.out and os.path.exists(args.out):
-        with open(args.out) as f:
-            if any((r["model"], r["data"], r["pred_len"], r["seed"]) == (args.model, args.data, args.pred_len, args.seed) for r in map(json.loads, f)):
+    target = args.parts or args.each or args.out                         # one of them is written per call
+    if target and os.path.exists(target):
+        with open(target) as f:
+            if any((r["model"], r["data"], r["pred_len"], r["seed"], r.get("same", [])) == (args.model, args.data, args.pred_len, args.seed, args.same) for r in map(json.loads, f)):
                 return print("skipped", args.model, args.data, args.pred_len, args.seed)
     data = load(args.data, args.data_dir, 96, args.pred_len)
     model = build(args.model, data, args.data).to(args.device)

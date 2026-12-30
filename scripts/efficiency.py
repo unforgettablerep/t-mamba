@@ -5,17 +5,18 @@
 A record holds the number of parameters that are trained, the time of a training step and of a forecast for a batch of 16 windows
 (median and quartiles, the first ones are not counted) and the peak memory that the model adds to the process while it is trained and
 while it forecasts.  For T-Mamba also the time and the memory of the closed form, which is computed once before the training (always on the CPU), and with
---parts the time that its parts take of a forecast.  With --device cuda the memory is that of the GPU.
+--parts the time that its parts take of a forecast.  With --device cuda the memory is that of the tensors on the GPU, and its name is in the record.
 """
 import argparse
 import copy
 import ctypes
 import json
+import os
 import time
 
 import numpy as np
 import torch
-from baselines import NAMES, build, places, prepare, recipe
+from baselines import NAMES, build, mamba_ssm, places, prepare, recipe
 from tmamba.data import FILES, Series, find, read, splits
 from tmamba.train import update
 
@@ -25,15 +26,23 @@ def memory(key):
         return int(next(line for line in f if line.startswith(key)).split()[1]) / 1024                  # MB
 
 
+def now(device="cpu"):
+    """the clock in s, on a GPU after everything that was started there is done"""
+    if device.startswith("cuda"):
+        torch.cuda.synchronize(device)
+    return time.perf_counter()
+
+
 def peak(device):
-    return torch.cuda.max_memory_allocated() / 2 ** 20 if device.startswith("cuda") else memory("VmHWM")
+    return torch.cuda.max_memory_allocated(device) / 2 ** 20 if device.startswith("cuda") else memory("VmHWM")
 
 
 def reset(device="cpu"):
     """gives free memory back, forgets the peak -> memory in use"""
     if device.startswith("cuda"):
-        torch.cuda.reset_peak_memory_stats()
-        return torch.cuda.memory_allocated() / 2 ** 20
+        torch.cuda.init()
+        torch.cuda.reset_peak_memory_stats(device)
+        return torch.cuda.memory_allocated(device) / 2 ** 20
     ctypes.CDLL("libc.so.6").malloc_trim(0)
     with open("/proc/self/clear_refs", "w") as f:
         f.write("5")
@@ -50,16 +59,16 @@ def warm_up():
         optimizer.step()
 
 
-def shares(model, step, count):
+def shares(model, step, count, device="cpu"):
     """time in ms that the parts of T-Mamba take of `step`, mean of `count` calls; a part that is called by another one counts for itself"""
     spent, inner = {}, []
 
     def timed(name, call):
         def run(*inputs, **options):
             inner.append(0.0)
-            begin = time.perf_counter()
+            begin = now(device)
             result = call(*inputs, **options)
-            whole = time.perf_counter() - begin
+            whole = now(device) - begin
             spent[name] = spent.get(name, 0) + whole - inner.pop()
             if inner:
                 inner[-1] += whole
@@ -69,10 +78,10 @@ def shares(model, step, count):
         for name, part in (("carried state", stream.carried), ("free response", stream.response), ("leaders", stream.leadlag), ("exchange", stream.exchange), ("selection", stream.selection),
                            *(("scan", block.scan) for block in stream.selection.trunk.blocks)):
             part.forward = timed(name, part.forward)
-    begin = time.perf_counter()
+    begin = now(device)
     for k in range(count):
         step(k)
-    total = time.perf_counter() - begin
+    total = now(device) - begin
     return dict(all=round(1e3 * total / count, 3), **{name: round(1e3 * v / count, 3) for name, v in spent.items()})
 
 
@@ -87,7 +96,8 @@ def main():
     parser.add_argument("--steps", type=int, default=40)
     parser.add_argument("--parts", action="store_true")
     parser.add_argument("--name", default="")
-    parser.add_argument("--out", default="")
+    parser.add_argument("--out", default="", help="append the record to this file")
+    parser.add_argument("--times", type=int, default=0, help="nothing is done if --out has as many records of this model with these variates already")
     places(parser)
     args = parser.parse_args()
     prepare(args)
@@ -95,6 +105,14 @@ def main():
     *ends, overlap = splits(args.data, len(x))
     data = Series(x[:, : args.variates or None], clock, FILES[args.data][1], 96, args.pred_len, ends, overlap)
     del x
+    label = args.name or args.model
+    if args.model == "S-Mamba" and hasattr(mamba_ssm(), "missing"):      # on a GPU without the kernel of the official package: this is not the speed of S-Mamba
+        label += " (PyTorch)"
+    if args.times and os.path.exists(args.out):
+        with open(args.out) as f:
+            there = sum((r["model"], r["data"], r["pred_len"], r["n_vars"]) == (label, args.data, args.pred_len, data.n_vars) for r in map(json.loads, f))
+        if there >= args.times:
+            return print("skipped", label, args.data, args.pred_len, data.n_vars)
 
     device, gpu = args.device, args.device.startswith("cuda")
 
@@ -104,28 +122,27 @@ def main():
     def measure(step, first=0):
         times = []
         for k in range(args.skip + args.steps):
-            some = batch(first + k)
-            gpu and torch.cuda.synchronize()
-            begin = time.perf_counter()
+            some, begin = batch(first + k), now(device)
             step(*some)
-            gpu and torch.cuda.synchronize()
-            times.append(1e3 * (time.perf_counter() - begin))
+            times.append(1e3 * (now(device) - begin))
         low, middle, high = np.percentile(times[args.skip:], (25, 50, 75))
         return round(float(middle), 2), [round(float(low), 2), round(float(high), 2)]
     torch.manual_seed(0)
     data.x.sum()                                                         # the series is in memory
     warm_up()
     base = reset()
-    record = dict(model=args.name or args.model, data=args.data, n_vars=data.n_vars, pred_len=args.pred_len, batch=args.batch, threads=args.threads)
+    record = dict(model=label, data=args.data, n_vars=data.n_vars, pred_len=args.pred_len, batch=args.batch, threads=args.threads)
     model = build(args.model, data, args.data, large=True if args.variates else None)
     weight = torch.arange(1, args.pred_len + 1, device=device).float().rsqrt()
     if args.model == "T-Mamba":
         begin = time.perf_counter()
         model.identify(data.x[: data.n_train], data.clock[: data.n_train])
         record.update(closed_s=round(time.perf_counter() - begin, 2), closed_mb=round(memory("VmHWM") - base))
+        reset()                                                          # what the training needs is counted from here
+    if gpu:                                                              # there the parameters are the first thing that counts
+        base = reset(device)
+        record["gpu"] = torch.cuda.get_device_name(device)
     model.to(device)
-    if gpu or args.model == "T-Mamba":
-        base = reset(device) if gpu else (reset(), base)[1]
     if args.model == "T-Mamba":
         mean, rng = copy.deepcopy(model), np.random.default_rng(0)
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-5)
@@ -151,7 +168,7 @@ def main():
     if args.parts and args.model == "T-Mamba":
         batches = [batch(2000 + k) for k in range(args.steps)]
         with torch.no_grad():
-            record["parts_ms"] = shares(model, lambda k: model(batches[k][0], batches[k][2]), args.steps)
+            record["parts_ms"] = shares(model, lambda k: model(batches[k][0], batches[k][2]), args.steps, device)
         count = {}
         for name, p in model.named_parameters():
             key = name.split(".")[2]

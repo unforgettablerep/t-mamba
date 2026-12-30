@@ -1,7 +1,10 @@
 """Self checks of the scripts for the efficiency, robustness and case studies (less than a minute on a CPU):  python tests/test_studies.py"""
+import copy
 import functools
 import os
 import sys
+import types
+from unittest import mock
 
 import numpy as np
 import torch
@@ -10,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, "..", "scripts"), os.path.join(HERE, "..")]
 import baselines
 from case_study import parts
+from efficiency import shares
 from robustness import disturbance, evaluate, fill, passed_on
 from tmamba import TMamba
 from tmamba.data import Series
@@ -35,6 +39,38 @@ def test_mamba1():
             baselines.KERNEL = keep
         worst = max((a - b).abs().max().item() / b.abs().max().item() for a, b in zip(*results))
         assert worst < 1e-5, worst
+
+
+def test_mamba_package():
+    """S-Mamba gets the layers of the official package on a GPU if they are installed with their kernel, otherwise those of this repository."""
+    official = types.SimpleNamespace(Mamba=object)
+    for device, package, kernel, expected in (("cpu", official, official, baselines.Mamba), ("cuda", None, None, baselines.Mamba),
+                                              ("cuda", official, None, baselines.Mamba), ("cuda:1", official, official, object)):
+        with mock.patch.dict(sys.modules, mamba_ssm=package, selective_scan_cuda=kernel), mock.patch.dict(baselines.WHERE, device=device):
+            found = baselines.mamba_ssm()
+            assert found.Mamba is expected and hasattr(found, "missing") == (device == "cuda"), (device, package, kernel)
+
+
+def test_official_mamba():
+    """The layer of baselines.py and the one of the official package are the same function with the same parameters."""
+    try:
+        import selective_scan_cuda                                       # noqa: F401
+        from mamba_ssm import Mamba
+    except ImportError as e:
+        return print(f"test_official_mamba is skipped: {e}")
+    if not torch.cuda.is_available():
+        return print("no GPU: test_official_mamba is skipped")
+    for d_model, d_state, length in ((32, 2, 26), (256, 32, 321)):
+        torch.manual_seed(0)
+        own, results = baselines.Mamba(d_model, d_state, 2, 1), []
+        u = torch.randn(3, length, d_model)
+        for layer, device in ((own, "cpu"), (Mamba(d_model, d_state=d_state, d_conv=2, expand=1), "cuda")):
+            layer.load_state_dict(own.state_dict())
+            y = layer.to(device)(u.to(device))
+            (y * torch.linspace(-1, 1, y.numel(), device=device).view_as(y)).sum().backward()
+            results.append([y.detach().cpu()] + [p.grad.cpu() for _, p in sorted(layer.named_parameters())])
+        worst = max((a - b).abs().max().item() / a.abs().max().item() for a, b in zip(*results))
+        assert worst < 1e-2, (d_model, d_state, worst)
 
 
 def test_normalized_windows():
@@ -105,6 +141,17 @@ def test_parts():
         terms, y = parts(model, window, clock), model(window, clock)
     assert set(terms) == {"level", "calendar", "free response", "relations", "selection"} and all(v.abs().max() > 1e-3 for v in terms.values())
     assert (sum(terms.values()) - y).abs().max() < 1e-4
+
+
+def test_shares():
+    """The times of the parts of a forecast add up to at most the time of the forecast, and measuring them does not change it."""
+    model, x = example()
+    model, window, clock, out = copy.deepcopy(model), torch.stack([x[s: s + 96] for s in (2400, 2500)]), torch.tensor([2400, 2500]), []
+    with torch.no_grad():
+        y = model(window, clock)
+        spent = shares(model, lambda k: out.append(model(window, clock)), 3)
+    assert set(spent) == {"all", "carried state", "free response", "leaders", "exchange", "selection", "scan"} and all(v > 0 for v in spent.values())
+    assert sum(v for k, v in spent.items() if k != "all") < 1.01 * spent["all"] and all(torch.equal(v, y) for v in out)
 
 
 def test_passed_on():

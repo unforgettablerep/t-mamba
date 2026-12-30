@@ -4,3 +4,4 @@ _mamba3_cpu*.so
 _mamba1_cpu*.so*
 scripts/_bases/
 dataset/
+results/**/weights/
