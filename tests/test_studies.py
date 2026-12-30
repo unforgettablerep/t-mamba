@@ -1,4 +1,5 @@
-"""Self checks of the scripts for the efficiency, robustness and case studies (a few seconds on a CPU):  python tests/test_studies.py"""
+"""Self checks of the scripts for the efficiency, robustness and case studies (less than a minute on a CPU):  python tests/test_studies.py"""
+import functools
 import os
 import sys
 
@@ -36,6 +37,22 @@ def test_mamba1():
         assert worst < 1e-5, worst
 
 
+def test_normalized_windows():
+    """DLinear gets windows with mean 0 and standard deviation 1, so its forecast follows the level and the scale of a window; without the option the model sees the window as it is."""
+    seen = []
+
+    class Net(torch.nn.Module):
+        def forward(self, x, *_):
+            seen.append(x)
+            return x[:, -24:] ** 2, None
+
+    x = torch.randn(2, 96, 3, generator=torch.Generator().manual_seed(0))
+    model = baselines.Baseline(Net(), normalize=True)
+    assert torch.allclose(model(5 * x + 2, None), 5 * model(x, None) + 2, atol=1e-3)
+    assert all(v.mean(1).abs().max() < 1e-5 and (v.std(1, unbiased=False) - 1).abs().max() < 1e-3 for v in seen)
+    assert torch.equal(baselines.Baseline(Net())(x, None), x[:, -24:] ** 2)
+
+
 def test_disturbances():
     """Every model sees the same disturbance, missing values are replaced by the last one before them, never by a later one if there is an earlier one."""
     for kind, level in (("noise", 0.2), ("missing", 0.3), ("spikes", 0.02)):
@@ -64,6 +81,7 @@ def test_errors():
     assert np.allclose(whole, [e.square().mean(), e.abs().mean()], rtol=1e-5)
 
 
+@functools.lru_cache(None)
 def example():
     """-> a small T-Mamba in which every part does something, and the series it was identified on"""
     torch.manual_seed(0)

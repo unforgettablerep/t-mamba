@@ -8,9 +8,10 @@ The model classes are not part of this repository.  They are loaded from local c
 
     python scripts/baselines.py OLinear --data ETTm1 --pred_len 96 --data_dir dataset --olinear ../OLinear --out runs.jsonl --save w.pt
 
-Every model keeps its own loss, learning rate, schedule and early stopping.  The Mamba layers of S-Mamba are those of this file: the
-parameters, start values and results of mamba_ssm.Mamba, with a compiled scan (mamba1_cpu.cpp) instead of the CUDA kernel; on a GPU
-PyTorch operators do the scan, which is slow.
+Every model keeps its own loss, learning rate, schedule and early stopping.  DLinear gets windows with mean 0 and standard deviation 1.
+The other baselines normalize their windows themselves, the official DLinear does not: it is called DLinear-raw here.  The Mamba layers
+of S-Mamba are those of this file: the parameters, start values and results of mamba_ssm.Mamba, with a compiled scan (mamba1_cpu.cpp)
+instead of the CUDA kernel; on a GPU PyTorch operators do the scan, which is slow.
 """
 import argparse
 import copy
@@ -35,7 +36,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 from tmamba.data import load                                             # noqa: E402
 from tmamba.model import TMamba                                          # noqa: E402
 
-NAMES = ("T-Mamba", "OLinear", "S-Mamba", "iTransformer", "TimeMixer", "PatchTST", "DLinear")
+NAMES = ("T-Mamba", "OLinear", "S-Mamba", "iTransformer", "TimeMixer", "PatchTST", "DLinear", "DLinear-raw")
 START = dict(ETTh1="2016-07-01 00:00", ETTh2="2016-07-01 00:00", ETTm1="2016-07-01 00:00", ETTm2="2016-07-01 00:00", Weather="2020-01-01 00:10",
              ECL="2016-07-01 02:00", Traffic="2016-07-01 02:00", Exchange="1990-01-01 00:00")          # date of the first row
 WHERE = dict(code="", olinear="", cache="")                              # local copies of the official code; folder for the bases of OLinear
@@ -136,15 +137,19 @@ class Marks(nn.Module):
 
 
 class Baseline(nn.Module):
-    """the interface of T-Mamba: window [B, L, N], clock of its first row [B] -> forecast [B, H, N]"""
+    """the interface of T-Mamba: window [B, L, N], clock of its first row [B] -> forecast [B, H, N].  With `normalize` the model gets windows with mean 0 and standard deviation 1"""
 
-    def __init__(self, net, marks=None):
+    def __init__(self, net, marks=None, normalize=False):
         super().__init__()
-        self.net, self.marks = net, marks
+        self.net, self.marks, self.normalize = net, marks, normalize
 
     def forward(self, x, t0):
+        if self.normalize:
+            mean, std = x.mean(1, keepdim=True), (x.var(1, keepdim=True, unbiased=False) + 1e-5).sqrt()
+            x = (x - mean) / std
         y = self.net(x, None if self.marks is None else self.marks(t0), None, None)
-        return y[0] if isinstance(y, tuple) else y
+        y = y[0] if isinstance(y, tuple) else y
+        return y * std + mean if self.normalize else y
 
 
 def basis(data, size, name):
@@ -206,8 +211,8 @@ def recipe(name, data, data_name, large=None):
                 dict(train, schedule="onecycle", rise=0.2 if large else 0.4))
     if name == "TimeMixer":
         return dict(d_model=16, d_ff=32, e_layers=2, dropout=0.1), dict(train, lr=1e-2)
-    if name == "DLinear":
-        return {}, dict(train, lr=1e-3)
+    if name in ("DLinear", "DLinear-raw"):
+        return dict(revin=0), dict(train, lr=1e-3)                       # revin: for copies of the class that can normalize the windows themselves
     if name == "OLinear":                                                # its scripts: width, layers, learning rate and dropout by data set and horizon
         width, layers, lr, dropout = {"ETTm1": (512, 2, 1e-4, (0.1, 0.1, 0.1, 0.2)[k]), "ETTm2": (512, 1, 1e-4, (0.2, 0.2, 0.2, 0.3)[k]),
                                       "Weather": (512, 2, 1e-3, 0.0), "Exchange": ((256, 128, 256, 256)[k], 2, 1e-4, 0.0)}.get(data_name, (512, 3, 5e-4, 0.0))
@@ -232,8 +237,8 @@ def build(name, data, data_name, large=None, **change):
                   freq="t" if data.day_len > 24 else "h", factor=1, output_attention=False, use_norm=1, class_strategy="projection", activation="gelu", revin=1,
                   affine=0, individual=False, moving_avg=25, patch_len=16, stride=8, padding_patch="end", decomposition=0, kernel_size=25, down_sampling_layers=3,
                   down_sampling_window=2, down_sampling_method="avg", channel_independence=1, decomp_method="moving_avg", use_future_temporal_feature=0)
-    net = importlib.import_module("src.model." + name.replace("-", "_")).Model(types.SimpleNamespace(**dict(common, **options)))
-    return Baseline(net, Marks(data_name, data) if name in ("iTransformer", "S-Mamba", "TimeMixer") else None)
+    net = importlib.import_module("src.model." + name.replace("-raw", "").replace("-", "_")).Model(types.SimpleNamespace(**dict(common, **options)))
+    return Baseline(net, Marks(data_name, data) if name in ("iTransformer", "S-Mamba", "TimeMixer") else None, normalize=name == "DLinear")
 
 
 # ---------------------------------------------------------------------------------------------------------------------- the training
