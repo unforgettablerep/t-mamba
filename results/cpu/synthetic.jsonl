@@ -48,3 +48,8 @@
 {"model": "exchange only", "data": "drift", "seed": 4, "mse": 0.6953}
 {"model": "no relations", "data": "drift", "seed": 4, "mse": 0.7441}
 {"model": "best possible", "data": "drift", "seed": 4, "mse": 0.4727}
+{"model": "best possible, delays of the horizon known", "data": "drift", "seed": 0, "mse": 0.306386}
+{"model": "best possible, delays of the horizon known", "data": "drift", "seed": 1, "mse": 0.46526}
+{"model": "best possible, delays of the horizon known", "data": "drift", "seed": 2, "mse": 0.301984}
+{"model": "best possible, delays of the horizon known", "data": "drift", "seed": 3, "mse": 0.339448}
+{"model": "best possible, delays of the horizon known", "data": "drift", "seed": 4, "mse": 0.468156}

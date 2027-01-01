@@ -1,0 +1,176 @@
+{"model": "S-Mamba", "place": "identity", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 0, "mse": 0.966126}
+{"model": "S-Mamba", "place": "identity", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 1, "mse": 0.840105}
+{"model": "S-Mamba", "place": "identity", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 2, "mse": 0.926515}
+{"model": "S-Mamba", "place": "identity", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 3, "mse": 0.816062}
+{"model": "S-Mamba", "place": "identity", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 4, "mse": 0.768762}
+{"model": "S-Mamba", "place": "identity", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 0, "mse": 0.949881}
+{"model": "S-Mamba", "place": "identity", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 1, "mse": 0.721445}
+{"model": "S-Mamba", "place": "identity", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 2, "mse": 0.946982}
+{"model": "S-Mamba", "place": "identity", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 3, "mse": 0.89866}
+{"model": "S-Mamba", "place": "identity", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 4, "mse": 0.484144}
+{"model": "S-Mamba", "place": "identity", "window_normalization": false, "data": "NOAA", "pred_len": 48, "seed": 0, "mse": 0.439889}
+{"model": "S-Mamba", "place": "identity", "window_normalization": false, "data": "NOAA", "pred_len": 48, "seed": 1, "mse": 0.437889}
+{"model": "S-Mamba", "place": "identity", "window_normalization": false, "data": "NOAA", "pred_len": 48, "seed": 2, "mse": 0.424339}
+{"model": "S-Mamba", "place": "identity", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 0, "mse": 1.024783}
+{"model": "S-Mamba", "place": "identity", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 1, "mse": 0.892098}
+{"model": "S-Mamba", "place": "identity", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 2, "mse": 0.874752}
+{"model": "S-Mamba", "place": "identity", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 3, "mse": 0.883237}
+{"model": "S-Mamba", "place": "identity", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 4, "mse": 0.906001}
+{"model": "S-Mamba", "place": "identity", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 0, "mse": 0.912077}
+{"model": "S-Mamba", "place": "identity", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 1, "mse": 0.734683}
+{"model": "S-Mamba", "place": "identity", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 2, "mse": 0.904071}
+{"model": "S-Mamba", "place": "identity", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 3, "mse": 0.959154}
+{"model": "S-Mamba", "place": "identity", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 4, "mse": 0.587341}
+{"model": "S-Mamba", "place": "identity", "window_normalization": true, "data": "NOAA", "pred_len": 48, "seed": 0, "mse": 0.500986}
+{"model": "S-Mamba", "place": "identity", "window_normalization": true, "data": "NOAA", "pred_len": 48, "seed": 1, "mse": 0.501315}
+{"model": "S-Mamba", "place": "identity", "window_normalization": true, "data": "NOAA", "pred_len": 48, "seed": 2, "mse": 0.509107}
+{"model": "S-Mamba", "place": "input", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 0, "mse": 0.673041}
+{"model": "S-Mamba", "place": "input", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 1, "mse": 0.647819}
+{"model": "S-Mamba", "place": "input", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 2, "mse": 0.537389}
+{"model": "S-Mamba", "place": "input", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 3, "mse": 0.598008}
+{"model": "S-Mamba", "place": "input", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 4, "mse": 0.667241}
+{"model": "S-Mamba", "place": "input", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 0, "mse": 0.638775}
+{"model": "S-Mamba", "place": "input", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 1, "mse": 0.525173}
+{"model": "S-Mamba", "place": "input", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 2, "mse": 0.600171}
+{"model": "S-Mamba", "place": "input", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 3, "mse": 0.594605}
+{"model": "S-Mamba", "place": "input", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 4, "mse": 0.401494}
+{"model": "S-Mamba", "place": "input", "window_normalization": false, "data": "NOAA", "pred_len": 48, "seed": 0, "mse": 0.415766}
+{"model": "S-Mamba", "place": "input", "window_normalization": false, "data": "NOAA", "pred_len": 48, "seed": 1, "mse": 0.440009}
+{"model": "S-Mamba", "place": "input", "window_normalization": false, "data": "NOAA", "pred_len": 48, "seed": 2, "mse": 0.422065}
+{"model": "S-Mamba", "place": "input", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 0, "mse": 0.724794}
+{"model": "S-Mamba", "place": "input", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 1, "mse": 0.724602}
+{"model": "S-Mamba", "place": "input", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 2, "mse": 0.5856}
+{"model": "S-Mamba", "place": "input", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 3, "mse": 0.66688}
+{"model": "S-Mamba", "place": "input", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 4, "mse": 0.76501}
+{"model": "S-Mamba", "place": "input", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 0, "mse": 0.689737}
+{"model": "S-Mamba", "place": "input", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 1, "mse": 0.595555}
+{"model": "S-Mamba", "place": "input", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 2, "mse": 0.651602}
+{"model": "S-Mamba", "place": "input", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 3, "mse": 0.661611}
+{"model": "S-Mamba", "place": "input", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 4, "mse": 0.491177}
+{"model": "S-Mamba", "place": "input", "window_normalization": true, "data": "NOAA", "pred_len": 48, "seed": 0, "mse": 0.548127}
+{"model": "S-Mamba", "place": "input", "window_normalization": true, "data": "NOAA", "pred_len": 48, "seed": 1, "mse": 0.498586}
+{"model": "S-Mamba", "place": "input", "window_normalization": true, "data": "NOAA", "pred_len": 48, "seed": 2, "mse": 0.50032}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 0, "mse": 0.51083}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 1, "mse": 0.628038}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 2, "mse": 0.452534}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 3, "mse": 0.48464}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 4, "mse": 0.603684}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 0, "mse": 0.632183}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 1, "mse": 0.522524}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 2, "mse": 0.591233}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 3, "mse": 0.590427}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 4, "mse": 0.414589}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 0, "mse": 0.54729}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 1, "mse": 0.675853}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 2, "mse": 0.50668}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 3, "mse": 0.549976}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 4, "mse": 0.705368}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 0, "mse": 0.683348}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 1, "mse": 0.587601}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 2, "mse": 0.634329}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 3, "mse": 0.650846}
+{"model": "S-Mamba", "place": "input, true delays", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 4, "mse": 0.488403}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 0, "mse": 0.903906}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 1, "mse": 0.836368}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 2, "mse": 0.769962}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 3, "mse": 0.776393}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 4, "mse": 0.76685}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 0, "mse": 0.87787}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 1, "mse": 0.768702}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 2, "mse": 0.913438}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 3, "mse": 0.947851}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 4, "mse": 0.430242}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": false, "data": "NOAA", "pred_len": 48, "seed": 0, "mse": 0.421578}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": false, "data": "NOAA", "pred_len": 48, "seed": 1, "mse": 0.427833}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": false, "data": "NOAA", "pred_len": 48, "seed": 2, "mse": 0.424223}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 0, "mse": 0.825597}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 1, "mse": 0.797334}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 2, "mse": 0.762873}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 3, "mse": 0.804664}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 4, "mse": 0.814777}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 0, "mse": 0.84284}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 1, "mse": 0.717659}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 2, "mse": 0.817837}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 3, "mse": 0.884654}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 4, "mse": 0.555768}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": true, "data": "NOAA", "pred_len": 48, "seed": 0, "mse": 0.503688}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": true, "data": "NOAA", "pred_len": 48, "seed": 1, "mse": 0.501348}
+{"model": "S-Mamba", "place": "input, window only", "window_normalization": true, "data": "NOAA", "pred_len": 48, "seed": 2, "mse": 0.50929}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 0, "mse": 0.727092}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 1, "mse": 0.686493}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 2, "mse": 0.61235}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 3, "mse": 0.679002}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 4, "mse": 0.728854}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 0, "mse": 0.694085}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 1, "mse": 0.592787}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 2, "mse": 0.688038}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 3, "mse": 0.746179}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 4, "mse": 0.49852}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": false, "data": "NOAA", "pred_len": 48, "seed": 0, "mse": 0.451043}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": false, "data": "NOAA", "pred_len": 48, "seed": 1, "mse": 0.440884}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": false, "data": "NOAA", "pred_len": 48, "seed": 2, "mse": 0.465956}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 0, "mse": 0.778606}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 1, "mse": 0.736804}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 2, "mse": 0.670531}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 3, "mse": 0.741153}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 4, "mse": 0.794914}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 0, "mse": 0.757707}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 1, "mse": 0.659143}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 2, "mse": 0.729547}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 3, "mse": 0.779478}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 4, "mse": 0.618727}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": true, "data": "NOAA", "pred_len": 48, "seed": 0, "mse": 0.516618}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": true, "data": "NOAA", "pred_len": 48, "seed": 1, "mse": 0.502255}
+{"model": "S-Mamba", "place": "inside the scan", "window_normalization": true, "data": "NOAA", "pred_len": 48, "seed": 2, "mse": 0.506631}
+{"model": "S-Mamba", "place": "none", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 0, "mse": 0.968178}
+{"model": "S-Mamba", "place": "none", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 1, "mse": 0.837304}
+{"model": "S-Mamba", "place": "none", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 2, "mse": 0.920281}
+{"model": "S-Mamba", "place": "none", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 3, "mse": 0.924923}
+{"model": "S-Mamba", "place": "none", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 4, "mse": 0.770545}
+{"model": "S-Mamba", "place": "none", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 0, "mse": 0.95005}
+{"model": "S-Mamba", "place": "none", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 1, "mse": 0.793738}
+{"model": "S-Mamba", "place": "none", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 2, "mse": 0.948591}
+{"model": "S-Mamba", "place": "none", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 3, "mse": 0.948572}
+{"model": "S-Mamba", "place": "none", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 4, "mse": 0.646401}
+{"model": "S-Mamba", "place": "none", "window_normalization": false, "data": "NOAA", "pred_len": 48, "seed": 0, "mse": 0.447853}
+{"model": "S-Mamba", "place": "none", "window_normalization": false, "data": "NOAA", "pred_len": 48, "seed": 1, "mse": 0.451248}
+{"model": "S-Mamba", "place": "none", "window_normalization": false, "data": "NOAA", "pred_len": 48, "seed": 2, "mse": 0.432135}
+{"model": "S-Mamba", "place": "none", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 0, "mse": 1.054258}
+{"model": "S-Mamba", "place": "none", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 1, "mse": 0.890762}
+{"model": "S-Mamba", "place": "none", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 2, "mse": 1.016948}
+{"model": "S-Mamba", "place": "none", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 3, "mse": 0.98968}
+{"model": "S-Mamba", "place": "none", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 4, "mse": 0.918132}
+{"model": "S-Mamba", "place": "none", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 0, "mse": 0.975106}
+{"model": "S-Mamba", "place": "none", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 1, "mse": 0.834267}
+{"model": "S-Mamba", "place": "none", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 2, "mse": 1.046547}
+{"model": "S-Mamba", "place": "none", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 3, "mse": 1.077519}
+{"model": "S-Mamba", "place": "none", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 4, "mse": 0.754039}
+{"model": "S-Mamba", "place": "none", "window_normalization": true, "data": "NOAA", "pred_len": 48, "seed": 0, "mse": 0.516751}
+{"model": "S-Mamba", "place": "none", "window_normalization": true, "data": "NOAA", "pred_len": 48, "seed": 1, "mse": 0.507368}
+{"model": "S-Mamba", "place": "none", "window_normalization": true, "data": "NOAA", "pred_len": 48, "seed": 2, "mse": 0.520157}
+{"model": "S-Mamba", "place": "output", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 0, "mse": 0.677364}
+{"model": "S-Mamba", "place": "output", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 1, "mse": 0.6522}
+{"model": "S-Mamba", "place": "output", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 2, "mse": 0.539966}
+{"model": "S-Mamba", "place": "output", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 3, "mse": 0.597973}
+{"model": "S-Mamba", "place": "output", "window_normalization": false, "data": "drift", "pred_len": 48, "seed": 4, "mse": 0.661764}
+{"model": "S-Mamba", "place": "output", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 0, "mse": 0.628431}
+{"model": "S-Mamba", "place": "output", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 1, "mse": 0.51842}
+{"model": "S-Mamba", "place": "output", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 2, "mse": 0.588477}
+{"model": "S-Mamba", "place": "output", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 3, "mse": 0.569622}
+{"model": "S-Mamba", "place": "output", "window_normalization": false, "data": "fixed", "pred_len": 48, "seed": 4, "mse": 0.407743}
+{"model": "S-Mamba", "place": "output", "window_normalization": false, "data": "NOAA", "pred_len": 48, "seed": 0, "mse": 0.463908}
+{"model": "S-Mamba", "place": "output", "window_normalization": false, "data": "NOAA", "pred_len": 48, "seed": 1, "mse": 0.437721}
+{"model": "S-Mamba", "place": "output", "window_normalization": false, "data": "NOAA", "pred_len": 48, "seed": 2, "mse": 0.429622}
+{"model": "S-Mamba", "place": "output", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 0, "mse": 0.692859}
+{"model": "S-Mamba", "place": "output", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 1, "mse": 0.68554}
+{"model": "S-Mamba", "place": "output", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 2, "mse": 0.588741}
+{"model": "S-Mamba", "place": "output", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 3, "mse": 0.662756}
+{"model": "S-Mamba", "place": "output", "window_normalization": true, "data": "drift", "pred_len": 48, "seed": 4, "mse": 0.783904}
+{"model": "S-Mamba", "place": "output", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 0, "mse": 0.664196}
+{"model": "S-Mamba", "place": "output", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 1, "mse": 0.583589}
+{"model": "S-Mamba", "place": "output", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 2, "mse": 0.631336}
+{"model": "S-Mamba", "place": "output", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 3, "mse": 0.645851}
+{"model": "S-Mamba", "place": "output", "window_normalization": true, "data": "fixed", "pred_len": 48, "seed": 4, "mse": 0.478661}
+{"model": "S-Mamba", "place": "output", "window_normalization": true, "data": "NOAA", "pred_len": 48, "seed": 0, "mse": 0.518787}
+{"model": "S-Mamba", "place": "output", "window_normalization": true, "data": "NOAA", "pred_len": 48, "seed": 1, "mse": 0.499386}
+{"model": "S-Mamba", "place": "output", "window_normalization": true, "data": "NOAA", "pred_len": 48, "seed": 2, "mse": 0.499335}

@@ -89,6 +89,28 @@ def test_normalized_windows():
     assert torch.equal(baselines.Baseline(Net())(x, None), x[:, -24:] ** 2)
 
 
+def test_split_batch():
+    """A batch that does not fit into the memory of the GPU is split until it fits, with the same gradient."""
+    class Full(torch.nn.Linear):
+        def forward(self, x, t):
+            if len(x) > room:
+                raise torch.cuda.OutOfMemoryError("CUDA out of memory")
+            return super().forward(x)
+    model, loss, x, y = Full(5, 3), lambda e: e.abs().mean(), torch.randn(16, 5), torch.randn(16, 3)
+    found = []
+    for room, expected in ((16, 1), (4, 4)):
+        model.zero_grad()
+        assert baselines.gradient(model, loss, x, x[:, 0], y) == expected
+        found.append(model.weight.grad.clone())
+    assert torch.allclose(*found, atol=1e-6)
+    room = 0
+    try:
+        baselines.gradient(model, loss, x, x[:, 0], y)
+    except torch.cuda.OutOfMemoryError:                                  # not even a single window fits: an error, not an endless loop
+        return
+    raise AssertionError
+
+
 def test_disturbances():
     """Every model sees the same disturbance, missing values are replaced by the last one before them, never by a later one if there is an earlier one."""
     for kind, level in (("noise", 0.2), ("missing", 0.3), ("spikes", 0.02)):

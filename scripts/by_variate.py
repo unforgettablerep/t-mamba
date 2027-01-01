@@ -2,12 +2,14 @@
 
     python -m tmamba.train --data PEMS08 --pred_len 12 --save full.pt
     python -m tmamba.train --data PEMS08 --pred_len 12 --set "leadlag=False;exchange=False" --save none.pt
-    python scripts/by_variate.py --data PEMS08 --pred_len 12 "full.pt" "none.pt|leadlag=False;exchange=False"
+    python scripts/by_variate.py --data PEMS08 --pred_len 12 "full.pt" "none.pt|leadlag=False;exchange=False" --out errors.json
 
-The first file is the reference; behind the bar stands what was passed to --set for the training.
+The first file is the reference; behind the bar stands what was passed to --set for the training.  In the file of --out every
+model has the name of its weights up to the first "_", as benchmark.py writes them.
 """
 import argparse
 import ast
+import json
 import os
 import sys
 
@@ -39,15 +41,17 @@ def main():
     parser.add_argument("--data_dir", default="dataset")
     parser.add_argument("--part", choices=("train", "val", "test"), default="test")
     parser.add_argument("--top", type=int, default=5)
+    parser.add_argument("--out", default="", help="write the errors of every variate to this .json file")
     args = parser.parse_args()
     torch.set_flush_denormal(True)
-    data, first = load(args.data, args.data_dir, 96, args.pred_len), None
+    data, first, table = load(args.data, args.data_dir, 96, args.pred_len), None, {}
     for item in args.weights:
         path, _, change = item.partition("|")
         change = {k.strip(): ast.literal_eval(v) for k, v in (c.split("=", 1) for c in change.split(";") if c.strip())}
         model = TMamba(96, args.pred_len, data.n_vars, data.day_len, **change)
         model.load_state_dict(torch.load(path, map_location="cpu"))
         mse, mae = errors(model.eval(), data, args.part)
+        table[os.path.splitext(os.path.basename(path))[0].split("_")[0]] = {key: [round(v, 5) for v in e.tolist()] for key, e in (("mse", mse), ("mae", mae))}
         largest = mse.argsort(descending=True)[: args.top].tolist()
         print(f"{item}: MSE {mse.mean():.4f}  MAE {mae.mean():.4f}")
         print("  largest share of the MSE:", ", ".join(f"variate {i}: {100 * mse[i] / mse.sum():.0f} %" for i in largest))
@@ -61,6 +65,9 @@ def main():
             order = change.argsort()
             for name, some in (("lower", order[: args.top]), ("higher", order.flip(0)[: args.top])):
                 print(f"  {name} than in the first file, share in the average:", ", ".join(f"variate {i}: {change[i]:+.5f}" for i in some.tolist()))
+    if args.out:
+        with open(args.out, "w") as f:
+            json.dump(table, f)
 
 
 if __name__ == "__main__":

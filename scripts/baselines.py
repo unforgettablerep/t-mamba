@@ -9,9 +9,10 @@ The model classes are not part of this repository.  They are loaded from local c
     python scripts/baselines.py OLinear --data ETTm1 --pred_len 96 --data_dir dataset --olinear ../OLinear --out runs.jsonl --save w.pt
 
 Every model keeps its own loss, learning rate, schedule and early stopping.  DLinear gets windows with mean 0 and standard deviation 1.
-The other baselines normalize their windows themselves, the official DLinear does not: it is called DLinear-raw here.  The Mamba layers
-of S-Mamba are those of the official package mamba_ssm with its CUDA kernel on a GPU.  On the CPU, where this package does not run, they are
-those of this file: the same parameters, start values and results, with a compiled scan (mamba1_cpu.cpp).  Weights fit both.
+The other baselines normalize their windows themselves, the official DLinear does not: it is called DLinear-raw here.  OLinear-raw is OLinear
+without its normalization, for the air pressure, whose level carries information.  The Mamba layers of S-Mamba are those of the official
+package mamba_ssm with its CUDA kernel on a GPU.  On the CPU, where this package does not run, they are those of this file: the same
+parameters, start values and results, with a compiled scan (mamba1_cpu.cpp).  Weights fit both.
 """
 import argparse
 import copy
@@ -36,7 +37,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 from tmamba.data import load                                             # noqa: E402
 from tmamba.model import TMamba                                          # noqa: E402
 
-NAMES = ("T-Mamba", "OLinear", "S-Mamba", "iTransformer", "TimeMixer", "PatchTST", "DLinear", "DLinear-raw")
+NAMES = ("T-Mamba", "OLinear", "S-Mamba", "iTransformer", "TimeMixer", "PatchTST", "DLinear", "DLinear-raw", "OLinear-raw")
 START = dict(ETTh1="2016-07-01 00:00", ETTh2="2016-07-01 00:00", ETTm1="2016-07-01 00:00", ETTm2="2016-07-01 00:00", Weather="2020-01-01 00:10",
              ECL="2016-07-01 02:00", Traffic="2016-07-01 02:00", Exchange="1990-01-01 00:00")          # date of the first row
 WHERE = dict(code="", olinear="", cache="", device="cpu")                # local copies of the official code; folder for the bases of OLinear
@@ -183,33 +184,51 @@ def basis(data, size, name):
     return path
 
 
-def olinear(data, name, **options):
+def borrow(folder, packages, *names):
+    """-> the modules `names` from a folder with the code of others.  Its own `packages` are forgotten afterwards, because their names are too common,
+    and what it imports for plots only and is missing here is replaced by mocks"""
     from unittest.mock import MagicMock
+    mocks = []
 
     def forget():
-        for k in [k for k in sys.modules if k.split(".")[0] in ("model", "layers", "utils")]:
+        for k in [k for k in sys.modules if k.split(".")[0] in packages]:
             del sys.modules[k]
-    sys.path.append(WHERE["olinear"])
-    while True:                                                          # packages that its code imports for plots only are replaced by mocks
-        try:
-            net = importlib.import_module("model.OLinear")
-            break
-        except ModuleNotFoundError as e:
-            if e.name.split(".")[0] in ("model", "layers", "utils"):
-                raise
-            sys.modules[e.name] = MagicMock()
+    sys.path.insert(0, folder)
+    try:
+        while True:
             forget()
-    for k in [k for k in sys.modules if type(sys.modules[k]).__name__ == "MagicMock"]:
-        del sys.modules[k]
+            try:
+                return [importlib.import_module(n) for n in names]
+            except ModuleNotFoundError as e:
+                if e.name.split(".")[0] in packages:
+                    raise
+                sys.modules[e.name] = MagicMock()
+                mocks.append(e.name)
+    finally:
+        forget()
+        for k in mocks:
+            del sys.modules[k]
+        sys.path.remove(folder)
+
+
+class Unchanged(nn.Module):
+    """in place of a normalization"""
+
+    def forward(self, x, *_, **__):
+        return x
+
+
+def olinear(data, name, raw=False, **options):
+    net, = borrow(WHERE["olinear"], ("model", "layers", "utils"), "model.OLinear")
     c = types.SimpleNamespace(seq_len=data.seq_len, pred_len=data.pred_len, enc_in=data.n_vars, d_ff=options["d_model"], embed_size=16, activation="gelu",
                               Q_chan_indep=0, q_mat_file=basis(data, data.seq_len, name), q_out_mat_file=basis(data, data.pred_len, name), Q_MAT_file="",
                               Q_OUT_MAT_file="", root_path="", temp_patch_len=16, temp_stride=8, CKA_flag=0, **options)
     model = net.Model(c)
     for key in ("Q_mat", "Q_out_mat"):                                   # its code puts them on the first GPU of the machine, whatever the device is; as buffers they follow the model
         model.register_buffer(key, model.__dict__.pop(key).cpu(), persistent=False)
+    if raw:
+        model.revin_layer = Unchanged()
     model.forward = (lambda f: lambda x, *_: f(x))(model.forward)
-    forget()
-    sys.path.remove(WHERE["olinear"])
     return Baseline(model)
 
 
@@ -229,10 +248,11 @@ def recipe(name, data, data_name, large=None):
         return dict(d_model=16, d_ff=32, e_layers=2, dropout=0.1), dict(train, lr=1e-2)
     if name in ("DLinear", "DLinear-raw"):
         return dict(revin=0), dict(train, lr=1e-3)                       # revin: for copies of the class that can normalize the windows themselves
-    if name == "OLinear":                                                # its scripts: width, layers, learning rate and dropout by data set and horizon
+    if name in ("OLinear", "OLinear-raw"):                               # its scripts: width, layers, learning rate and dropout by data set and horizon
         width, layers, lr, dropout = {"ETTm1": (512, 2, 1e-4, (0.1, 0.1, 0.1, 0.2)[k]), "ETTm2": (512, 1, 1e-4, (0.2, 0.2, 0.2, 0.3)[k]),
-                                      "Weather": (512, 2, 1e-3, 0.0), "Exchange": ((256, 128, 256, 256)[k], 2, 1e-4, 0.0)}.get(data_name, (512, 3, 5e-4, 0.0))
-        train.update(lr=lr, loss="weighted l1", batch=(64, 32, 64, 32)[k] if data_name == "Exchange" else 32, epochs=1 if data_name == "Exchange" else 30,
+                                      "Weather": (512, 2, 1e-3, 0.0), "Exchange": ((256, 128, 256, 256)[k], 2, 1e-4, 0.0),
+                                      "NOAA": (256, 2, 5e-4, 0.1)}.get(data_name, (512, 3, 5e-4, 0.0))                     # NOAA is not among its data sets
+        train.update(lr=lr, loss="weighted l1", batch=(64, 32, 64, 32)[k] if data_name == "Exchange" else 32, epochs={"Exchange": 1, "NOAA": 10}.get(data_name, 30),
                      patience=8 if data_name.startswith("ETT") else 5, schedule={"Weather": "slow", "ECL": "cosine", "Traffic": "cosine"}.get(data_name, "half"))
         return dict(d_model=width, e_layers=layers, dropout=dropout), train
     raise KeyError(name)
@@ -243,8 +263,8 @@ def build(name, data, data_name, large=None, **change):
     if name == "T-Mamba":
         return TMamba(data.seq_len, data.pred_len, data.n_vars, data.day_len, **change)
     options = dict(recipe(name, data, data_name, large)[0], **change)
-    if name == "OLinear":
-        return olinear(data, data_name, **options)
+    if name.startswith("OLinear"):
+        return olinear(data, data_name, raw=name == "OLinear-raw", **options)
     if "mamba_ssm" not in sys.modules:                                   # before the first model: importing one of them may import all
         sys.modules["mamba_ssm"] = mamba_ssm()
     if name == "S-Mamba" and hasattr(sys.modules["mamba_ssm"], "missing"):
@@ -257,13 +277,14 @@ def build(name, data, data_name, large=None, **change):
                   affine=0, individual=False, moving_avg=25, patch_len=16, stride=8, padding_patch="end", decomposition=0, kernel_size=25, down_sampling_layers=3,
                   down_sampling_window=2, down_sampling_method="avg", channel_independence=1, decomp_method="moving_avg", use_future_temporal_feature=0)
     net = importlib.import_module("src.model." + name.replace("-raw", "").replace("-", "_")).Model(types.SimpleNamespace(**dict(common, **options)))
-    return Baseline(net, Marks(data_name, data) if name in ("iTransformer", "S-Mamba", "TimeMixer") else None, normalize=name == "DLinear")
+    dated = name in ("iTransformer", "S-Mamba", "TimeMixer") and data_name in START                    # the others have no time stamps
+    return Baseline(net, Marks(data_name, data) if dated else None, normalize=name == "DLinear")
 
 
 # ---------------------------------------------------------------------------------------------------------------------- the training
 def windows(data, starts, device="cpu"):
     """-> which windows, their batch"""
-    size = min(64, max(1, int(2e7 / data.n_vars / data.pred_len)))
+    size = min(64, max(1, int(2e7 / data.n_vars / data.pred_len)), 64 * 96 // data.seq_len)
     for some in np.array_split(starts, max(1, len(starts) // size)):
         yield some, *data.batch(some, device)
 
@@ -280,6 +301,22 @@ def errors(model, data, starts, loss=None, device="cpu"):
     return total / len(starts)
 
 
+def gradient(model, loss, x, t, y, parts=1):
+    """The gradient of the mean loss of a batch.  A batch that does not fit into the memory of the GPU (PatchTST with long windows) is split
+    into more parts; only batch normalization notices the difference -> number of parts"""
+    while True:
+        try:
+            for some in zip(x.chunk(parts), t.chunk(parts), y.chunk(parts)):
+                (loss(model(*some[:2]) - some[2]) * (len(some[0]) / len(x))).backward()
+            return parts
+        except torch.cuda.OutOfMemoryError:
+            if parts >= len(x):
+                raise
+        model.zero_grad()                                                # not in the except block, where the exception keeps the tensors alive
+        torch.cuda.empty_cache()
+        parts *= 2
+
+
 def train(name, data, data_name, seed=0, checkpoint="", device="cpu", **change):
     """-> trained model, record.  With `checkpoint` the state is saved after every epoch, and an interrupted run goes on from there."""
     torch.manual_seed(seed)
@@ -291,7 +328,7 @@ def train(name, data, data_name, seed=0, checkpoint="", device="cpu", **change):
     weight = torch.arange(1, data.pred_len + 1, device=device).float().rsqrt()[:, None]
     loss = (lambda e: e.square().mean()) if plan["loss"] == "mse" else (lambda e: (e.abs() * weight).mean())
     stride = max(1, math.ceil(len(data.starts["val"]) * data.n_vars / 2e5))                            # as for T-Mamba
-    best, epoch, bad, spent, begin = (math.inf, 0, None), 0, 0, 0.0, time.time()
+    best, epoch, bad, spent, begin, parts = (math.inf, 0, None), 0, 0, 0.0, time.time(), 1
     if checkpoint and os.path.exists(checkpoint):
         c = torch.load(checkpoint, weights_only=False, map_location=device)
         model.load_state_dict(c["model"]), optimizer.load_state_dict(c["optimizer"]), torch.set_rng_state(c["torch"].cpu()), one and one.load_state_dict(c["one"])
@@ -305,7 +342,7 @@ def train(name, data, data_name, seed=0, checkpoint="", device="cpu", **change):
         for k in range(steps):
             x, y, t = data.batch(order[k * size: (k + 1) * size], device)
             optimizer.zero_grad()
-            loss(model(x, t) - y).backward()
+            parts = gradient(model, loss, x, t, y, parts)
             optimizer.step()
             one and one.step()
         error = errors(model, data, data.starts["val"][::stride], loss, device)[2]
@@ -318,7 +355,7 @@ def train(name, data, data_name, seed=0, checkpoint="", device="cpu", **change):
     model.load_state_dict(best[2])
     mse, mae, _ = errors(model, data, data.starts["test"], device=device)
     return model, dict(model=name, data=data_name, n_vars=data.n_vars, seq_len=data.seq_len, pred_len=data.pred_len, seed=seed, mse=round(mse, 4), mae=round(mae, 4), val=round(best[0], 4),
-                       epoch=best[1], epochs=epoch, steps=epoch * steps, batch=size, params=sum(p.numel() for p in model.parameters() if p.grad is not None), seconds=round(spent + time.time() - begin))
+                       epoch=best[1], epochs=epoch, steps=epoch * steps, batch=size, **(dict(parts=parts) if parts > 1 else {}), params=sum(p.numel() for p in model.parameters() if p.grad is not None), seconds=round(spent + time.time() - begin))
 
 
 def places(parser):
@@ -341,6 +378,7 @@ def main():
     parser.add_argument("model", choices=NAMES[1:])
     parser.add_argument("--data", required=True)
     parser.add_argument("--pred_len", type=int, required=True)
+    parser.add_argument("--seq_len", type=int, default=96, help="length of the window; the settings of the model stay the same")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--plan", default="", help='changes the training, e.g. "epochs=5"')
     parser.add_argument("--out", default="", help="append the result to this file; nothing is done if it is there already")
@@ -351,9 +389,9 @@ def main():
     prepare(args)
     if args.out and os.path.exists(args.out):
         with open(args.out) as f:
-            if any((r["model"], r["data"], r["pred_len"], r["seed"]) == (args.model, args.data, args.pred_len, args.seed) for r in map(json.loads, f)):
-                return print("skipped", args.model, args.data, args.pred_len, args.seed)
-    data = load(args.data, args.data_dir, 96, args.pred_len)
+            if any((r["model"], r["data"], r["seq_len"], r["pred_len"], r["seed"]) == (args.model, args.data, args.seq_len, args.pred_len, args.seed) for r in map(json.loads, f)):
+                return print("skipped", args.model, args.data, args.seq_len, args.pred_len, args.seed)
+    data = load(args.data, args.data_dir, args.seq_len, args.pred_len)
     change = {k: float(v) if "." in v or "e" in v else int(v) for k, v in (item.split("=") for item in args.plan.split(";") if item)}
     model, record = train(args.model, data, args.data, args.seed, args.checkpoint, args.device, **change)
     print(json.dumps(record))

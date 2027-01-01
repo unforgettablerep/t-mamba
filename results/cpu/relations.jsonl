@@ -1,0 +1,45 @@
+{"model": "LightMTS", "data": "drift", "pred_len": 48, "seed": 0, "mse": 0.483559}
+{"model": "LightMTS", "data": "drift", "pred_len": 48, "seed": 1, "mse": 0.61191}
+{"model": "LightMTS", "data": "drift", "pred_len": 48, "seed": 2, "mse": 0.477471}
+{"model": "LightMTS", "data": "drift", "pred_len": 48, "seed": 3, "mse": 0.519097}
+{"model": "LightMTS", "data": "drift", "pred_len": 48, "seed": 4, "mse": 0.647967}
+{"model": "LightMTS", "data": "fixed", "pred_len": 48, "seed": 0, "mse": 0.565835}
+{"model": "LightMTS", "data": "fixed", "pred_len": 48, "seed": 1, "mse": 0.525852}
+{"model": "LightMTS", "data": "fixed", "pred_len": 48, "seed": 2, "mse": 0.578627}
+{"model": "LightMTS", "data": "fixed", "pred_len": 48, "seed": 3, "mse": 0.596508}
+{"model": "LightMTS", "data": "fixed", "pred_len": 48, "seed": 4, "mse": 0.473464}
+{"model": "LightMTS, window", "data": "drift", "pred_len": 48, "seed": 0, "mse": 0.976607}
+{"model": "LightMTS, window", "data": "drift", "pred_len": 48, "seed": 1, "mse": 0.780148}
+{"model": "LightMTS, window", "data": "drift", "pred_len": 48, "seed": 2, "mse": 0.916814}
+{"model": "LightMTS, window", "data": "drift", "pred_len": 48, "seed": 3, "mse": 0.96239}
+{"model": "LightMTS, window", "data": "drift", "pred_len": 48, "seed": 4, "mse": 0.816217}
+{"model": "LightMTS, window", "data": "fixed", "pred_len": 48, "seed": 0, "mse": 0.937947}
+{"model": "LightMTS, window", "data": "fixed", "pred_len": 48, "seed": 1, "mse": 0.765063}
+{"model": "LightMTS, window", "data": "fixed", "pred_len": 48, "seed": 2, "mse": 0.879566}
+{"model": "LightMTS, window", "data": "fixed", "pred_len": 48, "seed": 3, "mse": 0.967564}
+{"model": "LightMTS, window", "data": "fixed", "pred_len": 48, "seed": 4, "mse": 0.88741}
+{"model": "vector autoregression", "data": "drift", "pred_len": 48, "seed": 0, "mse": 0.778919}
+{"model": "vector autoregression", "data": "drift", "pred_len": 48, "seed": 1, "mse": 0.688207}
+{"model": "vector autoregression", "data": "drift", "pred_len": 48, "seed": 2, "mse": 0.631228}
+{"model": "vector autoregression", "data": "drift", "pred_len": 48, "seed": 3, "mse": 0.704011}
+{"model": "vector autoregression", "data": "drift", "pred_len": 48, "seed": 4, "mse": 0.704395}
+{"model": "vector autoregression", "data": "fixed", "pred_len": 48, "seed": 0, "mse": 0.508466}
+{"model": "vector autoregression", "data": "fixed", "pred_len": 48, "seed": 1, "mse": 0.462195}
+{"model": "vector autoregression", "data": "fixed", "pred_len": 48, "seed": 2, "mse": 0.511851}
+{"model": "vector autoregression", "data": "fixed", "pred_len": 48, "seed": 3, "mse": 0.529685}
+{"model": "vector autoregression", "data": "fixed", "pred_len": 48, "seed": 4, "mse": 0.346912}
+{"model": "LightMTS", "data": "NOAA", "pred_len": 24, "seed": 0, "mse": 0.24760405176180642, "mae": 0.33102317959611754, "params": 8385, "seconds": 19}
+{"model": "LightMTS", "data": "NOAA", "pred_len": 24, "seed": 1, "mse": 0.24547199051500806, "mae": 0.3280508612212793, "params": 8385, "seconds": 18}
+{"model": "LightMTS", "data": "NOAA", "pred_len": 24, "seed": 2, "mse": 0.2456439507435722, "mae": 0.3282327842375817, "params": 8385, "seconds": 22}
+{"model": "LightMTS", "data": "NOAA", "pred_len": 48, "seed": 0, "mse": 0.5414047986806708, "mae": 0.5127951192205447, "params": 16413, "seconds": 24}
+{"model": "LightMTS", "data": "NOAA", "pred_len": 48, "seed": 1, "mse": 0.538781805392172, "mae": 0.510985071347016, "params": 16413, "seconds": 26}
+{"model": "LightMTS", "data": "NOAA", "pred_len": 48, "seed": 2, "mse": 0.5372977351297971, "mae": 0.5094313461548348, "params": 16413, "seconds": 27}
+{"model": "LightMTS", "data": "NOAA", "pred_len": 96, "seed": 0, "mse": 0.785286624738035, "mae": 0.6428265721463254, "params": 35061, "seconds": 38}
+{"model": "LightMTS", "data": "NOAA", "pred_len": 96, "seed": 1, "mse": 0.7834661331092195, "mae": 0.6422479133262191, "params": 35061, "seconds": 38}
+{"model": "LightMTS", "data": "NOAA", "pred_len": 96, "seed": 2, "mse": 0.7791263887137828, "mae": 0.6417931865217669, "params": 35061, "seconds": 33}
+{"model": "LightMTS, window", "data": "NOAA", "pred_len": 48, "seed": 0, "mse": 0.556706180832665, "mae": 0.5181638980453794, "params": 38013, "seconds": 50}
+{"model": "LightMTS, window", "data": "NOAA", "pred_len": 48, "seed": 1, "mse": 0.5514319597633582, "mae": 0.5158897951614004, "params": 38013, "seconds": 53}
+{"model": "LightMTS, window", "data": "NOAA", "pred_len": 48, "seed": 2, "mse": 0.5561804231715334, "mae": 0.5200943576642045, "params": 38013, "seconds": 43}
+{"model": "vector autoregression", "data": "NOAA", "pred_len": 24, "seed": 0, "mse": 0.14921, "mae": 0.258716, "params": 230640, "seconds": 11}
+{"model": "vector autoregression", "data": "NOAA", "pred_len": 48, "seed": 0, "mse": 0.368897, "mae": 0.421878, "params": 461280, "seconds": 14}
+{"model": "vector autoregression", "data": "NOAA", "pred_len": 96, "seed": 0, "mse": 0.594882, "mae": 0.558402, "params": 922560, "seconds": 23}

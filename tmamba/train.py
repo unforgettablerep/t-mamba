@@ -32,7 +32,7 @@ def evaluate(model, data, part, device="cpu", stride=1):
 
 
 def batches(data, starts, device="cpu"):
-    size = min(64, max(1, int(2e7 / data.n_vars / data.pred_len)))       # windows, fewer if the forecasts are large
+    size = min(64, max(1, int(2e7 / data.n_vars / data.pred_len)), 64 * 96 // data.seq_len)            # fewer if the forecasts are large or the windows long
     for some in np.array_split(starts, max(1, len(starts) // size)):
         yield data.batch(some, device)
 

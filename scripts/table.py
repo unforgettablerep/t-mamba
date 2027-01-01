@@ -4,10 +4,12 @@
     python scripts/table.py results/benchmark.jsonl --part carried    the same for one stream alone (carried, reset) or before the training (start)
     python scripts/table.py results/benchmark.jsonl --full       every horizon, also the closed form and every stream alone
     python scripts/table.py results/benchmark.jsonl results/ablation.jsonl --variants    change against the full model
-    python scripts/table.py results/benchmark.jsonl results/noaa.jsonl --found           what the training parts contain
-    python scripts/table.py results/rolling.jsonl --rolling      errors of the folds of scripts/rolling.py
+    python scripts/table.py results/benchmark.jsonl --found      what the training parts contain
+    python scripts/table.py results/cpu/rolling.jsonl --rolling  errors of the folds of scripts/rolling.py
     python scripts/table.py results/efficiency.jsonl --efficiency    size, time and memory of the models, median of the measurements
     python scripts/table.py results/robustness.jsonl --robustness    errors on clean windows and their change on disturbed ones
+    python scripts/table.py results/benchmark.jsonl results/baselines.jsonl results/lookback.jsonl --lookback    windows of different lengths
+    python scripts/table.py results/cpu/synthetic.jsonl results/benchmark.jsonl results/cpu/noaa.jsonl --relations    series whose variates lead each other
 """
 import argparse
 import collections
@@ -15,19 +17,19 @@ import json
 import math
 import statistics
 
-NAMES = ("ETTh1", "ETTh2", "ETTm1", "ETTm2", "Weather", "Exchange", "ECL", "Traffic", "Solar", "PEMS04", "PEMS08")
+NAMES = ("ETTh1", "ETTh2", "ETTm1", "ETTm2", "Weather", "Exchange", "ECL", "Traffic", "Solar", "PEMS03", "PEMS04", "PEMS07", "PEMS08")
 HORIZONS = {name: (12, 24, 48, 96) if name.startswith("PEMS") else (24, 48, 96) if name == "NOAA" else (96, 192, 336, 720)
-            for name in (*NAMES, "PEMS03", "PEMS07", "NOAA")}
+            for name in (*NAMES, "NOAA")}
 # Published averages (MSE, MAE) with a look-back of 96 steps, copied from the papers and not rerun.
 PUBLISHED = {
     "vLinear (2026)": ((.416, .420), (.358, .385), (.369, .378), (.268, .310), (.233, .256), None, (.153, .245), (.440, .252),
-                       (.209, .226), None, (.111, .195)),                # arXiv 2601.13768, from secondary sources: check them against the paper
+                       (.209, .226), None, None, None, (.111, .195)),    # arXiv 2601.13768, from secondary sources: check them against the paper
     "OLinear": ((.424, .424), (.367, .388), (.374, .377), (.270, .313), (.237, .260), (.355, .399), (.159, .248), (.451, .247),
-                (.215, .217), (.091, .190), (.113, .194)),               # arXiv 2505.08550, Tables 1 and 15
+                (.215, .217), (.095, .199), (.091, .190), (.077, .164), (.113, .194)),                                   # arXiv 2505.08550, Tables 1 and 15
     "TimeMixer++": ((.419, .432), (.339, .380), (.369, .378), (.269, .320), (.226, .262), (.357, .409), (.165, .253), (.416, .264),
-                    (.203, .258), (.136, .251), (.200, .279)),           # as reported in arXiv 2505.08550
+                    (.203, .258), (.165, .263), (.136, .251), (.152, .258), (.200, .279)),                               # as reported in arXiv 2505.08550
     "S-Mamba": ((.455, .450), (.381, .405), (.398, .405), (.288, .332), (.251, .276), (.367, .408), (.170, .265), (.414, .276),
-                (.240, .273), (.103, .211), (.148, .224)),               # arXiv 2403.11144, Tables 2 to 4
+                (.240, .273), (.122, .228), (.103, .211), (.089, .188), (.148, .224)),                                   # arXiv 2403.11144, Tables 2 to 4; PEMS03 and PEMS07 as reported in arXiv 2602.10847
 }
 
 
@@ -40,19 +42,20 @@ def spread(v):
 
 
 def load(paths):
-    """{model: {(data, horizon): {seed: result}}}"""
+    """{model: {(data, horizon): {seed: result}}}, windows of 96 steps"""
     out = collections.OrderedDict()
     for path in paths:
         with open(path) as f:
             for r in map(json.loads, f):
-                out.setdefault(r["model"], collections.OrderedDict()).setdefault((r["data"], r["pred_len"]), {})[r["seed"]] = r
+                if r["seq_len"] == 96:
+                    out.setdefault(r["model"], collections.OrderedDict()).setdefault((r["data"], r["pred_len"]), {})[r["seed"]] = r
     return out
 
 
 def found(cells):
     """what the training part of every data set contains, shortest horizon"""
     print("| data | variates | calendar explains | level returns | own states | leaders | selected delays | belief |\n|---|---|---|---|---|---|---|---|")
-    for name in (*NAMES, "PEMS03", "PEMS07", "NOAA"):
+    for name in (*NAMES, "NOAA"):
         for r in list(cells.get((name, HORIZONS[name][0]), {}).values())[:1]:
             v = r["found"]
             print(f"| {name} | {r['n_vars']} | {100 * v['calendar']:.0f} % | " + " | ".join(str(v[k]) for k in ("returns", "own", "led", "delayed"))
@@ -149,6 +152,31 @@ def robustness(paths):
                   + " | ".join("{:+.1f} % / {:+.1f} %".format(*(100 * (a / b - 1) for a, b in zip(errors[key], clean))) for key in levels) + " |")
 
 
+def lookback(paths):
+    """MSE / MAE for windows of different lengths, mean of the seeds: one table for every task with more than one length"""
+    for (data, horizon), models in groups(paths, ("data", "pred_len"), "model", "seq_len").items():
+        lengths = sorted({n for cells in models.values() for n in cells})
+        if len(lengths) > 1:
+            print(f"\n{data}, {horizon} steps ahead\n\n| model | " + " | ".join(f"{n} steps" for n in lengths) + " |\n" + "|---" * (len(lengths) + 1) + "|")
+            for model, cells in models.items():
+                print(f"| {model} | " + " | ".join("{:.3f} / {:.3f}".format(*(mean([r[k] for r in cells[n]]) for k in ("mse", "mae"))) if n in cells else "" for n in lengths) + " |")
+
+
+def relations(paths):
+    """MSE on the synthetic series (48 steps ahead) and on the air pressure, mean and standard deviation of the seeds"""
+    columns, rows = (("fixed", 48), ("drift", 48), ("NOAA", 24), ("NOAA", 48), ("NOAA", 96)), collections.OrderedDict()
+    for path in paths:
+        with open(path) as f:
+            for r in map(json.loads, f):
+                if r["data"] in ("fixed", "drift", "NOAA"):
+                    how = f", lag information: {r['place']}" + (", normalized windows" if r["window_normalization"] else "") if "place" in r else ""
+                    rows.setdefault(r["model"] + how, {}).setdefault((r["data"], r.get("pred_len", 48)), {})[r["seed"]] = r["mse"]          # of two equal runs the later one
+    print("| MSE | fixed delays | drifting delays | air pressure, 24 h | 48 h | 96 h |\n" + "|---" * 6 + "|")
+    for name, cells in rows.items():
+        values = [list(cells.get(c, {}).values()) for c in columns]
+        print(f"| {name} | " + " | ".join(f"{mean(v):.3f}" + (f" ± {spread(v):.3f}" if len(v) > 1 else "") if v else "" for v in values) + " |")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("files", nargs="+")
@@ -162,9 +190,11 @@ def main():
     parser.add_argument("--rolling", action="store_true")
     parser.add_argument("--efficiency", action="store_true")
     parser.add_argument("--robustness", action="store_true")
+    parser.add_argument("--lookback", action="store_true")
+    parser.add_argument("--relations", action="store_true")
     parser.add_argument("--model", default="T-Mamba")
     args = parser.parse_args()
-    for name, show in (("rolling", rolling), ("efficiency", efficiency), ("robustness", robustness)):
+    for name, show in (("rolling", rolling), ("efficiency", efficiency), ("robustness", robustness), ("lookback", lookback), ("relations", relations)):
         if getattr(args, name):
             return show(args.files)
     runs = load(args.files)

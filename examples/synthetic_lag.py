@@ -9,6 +9,7 @@ configuration as on every other data set.  Printed: the test MSE of the follower
 parts that relate the variates to each other.  About ten minutes per seed on one core.
 """
 import argparse
+import itertools
 import json
 import os
 import sys
@@ -24,6 +25,7 @@ from tmamba.train import fit
 L, H, ROOT, NOISE = 96, 48, 0.8, 0.3
 VARIANTS = {"T-Mamba": dict(), "no selected delays": dict(delay=False), "exchange only": dict(leadlag=False),
             "no relations": dict(leadlag=False, exchange=False)}
+BOUNDS = ("best possible", "best possible, delays of the horizon known")
 
 
 def noise(rng, n):
@@ -57,9 +59,9 @@ def make(regime, seed, n=9000, leaders=2, followers=6, low=4, high=40, warm_up=2
     return x[:, order], delay[:, order], leader
 
 
-def optimum(x, delay, leader):
-    """MSE of the conditional mean of the horizon given the window, the true process and the true delays (drift: the
-    delays inside the window, and the last one of them for the horizon)"""
+def optimum(x, delay, leader, known=False):
+    """MSE of the conditional mean of the horizon given the window, the true process and the true delays (drift: those of the window,
+    and the last one of them for the horizon; with `known` also those of the horizon, which no model can see)"""
     n, train, start = len(x), int(0.7 * len(x)), int(0.8 * len(x)) - L
     steps, total, count = np.arange(L + H), 0.0, 0
 
@@ -76,7 +78,8 @@ def optimum(x, delay, leader):
             rest.append(np.mean((x[t, c] - gain[-1] * u) ** 2))
         for i in range(start, n - L - H, 3):
             d = delay[i: i + L + H, columns].T.copy()
-            d[:, L:] = d[:, L - 1: L]
+            if not known:
+                d[:, L:] = d[:, L - 1: L]
             t, series = (steps - d).ravel(), np.repeat(np.arange(len(columns)), L + H)
             clock = np.tile(steps, len(columns))
             cov = np.outer(np.take(gain, series), np.take(gain, series)) * correlation(t[:, None] - t)
@@ -117,36 +120,41 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--seeds", type=int, nargs="+", default=[0])
     parser.add_argument("--regimes", nargs="+", default=["fixed", "drift"])
-    parser.add_argument("--out", help="append the results to this .jsonl file")
+    parser.add_argument("--out", help="append the results to this .jsonl file; what is there already is not computed again")
     parser.add_argument("--track", help="write the true and the selected delays of the drifting series to this file")
     parser.add_argument("--device", default="cpu", help="for the training")
     args = parser.parse_args()
     torch.set_num_threads(1)
     torch.set_flush_denormal(True)
-    tracks, records = {}, []
-    for regime in args.regimes:
-        results = {}
-        for seed in args.seeds:
-            x, delay, leader = make(regime, seed)
-            data = Series(x, np.arange(len(x)), 24, L, H, (int(0.7 * len(x)), int(0.8 * len(x)), len(x)))
-            for name, change in VARIANTS.items():
-                torch.manual_seed(seed)
-                model = TMamba(L, H, data.n_vars, data.day_len, **change)
-                fit(model, data, seed=seed, device=args.device, verbose=False)
-                model.cpu()
-                results.setdefault(name, []).append(test(model, data, np.where(leader >= 0)[0]))
-                if regime == "drift" and name == "T-Mamba":
-                    tracks[seed] = track(model, data, delay, leader)
-            results.setdefault("best possible", []).append(optimum(x, delay, leader))
-            for name, values in results.items():
-                print(f"{regime:6s} seed {seed} {name:28s} MSE {values[-1]:.3f}   mean so far {np.mean(values):.3f}", flush=True)
-                records.append(dict(model=name, data=regime, seed=seed, mse=round(values[-1], 4)))
-    if args.track:
-        with open(args.track, "w") as f:
-            json.dump(tracks, f)
-    if args.out:                                                         # at the end: nothing is left of an interrupted run
-        with open(args.out, "a") as f:
-            f.writelines(json.dumps(r) + "\n" for r in records)
+    results, tracks = {}, {}
+    if args.out and os.path.exists(args.out):
+        with open(args.out) as f:
+            results = {(r["data"], r["model"], r["seed"]): r["mse"] for r in map(json.loads, f)}
+    if args.track and os.path.exists(args.track):
+        with open(args.track) as f:
+            tracks = json.load(f)
+    for regime, seed in itertools.product(args.regimes, args.seeds):
+        x, delay, leader = make(regime, seed)
+        data = Series(x, np.arange(len(x)), 24, L, H, (int(0.7 * len(x)), int(0.8 * len(x)), len(x)))
+        for name in (*VARIANTS, *BOUNDS[: 1 if regime == "fixed" else 2]):
+            if (regime, name, seed) not in results:
+                if name in BOUNDS:
+                    mse = optimum(x, delay, leader, known=name != BOUNDS[0])
+                else:
+                    torch.manual_seed(seed)
+                    model = TMamba(L, H, data.n_vars, data.day_len, **VARIANTS[name])
+                    fit(model, data, seed=seed, device=args.device, verbose=False)
+                    mse = test(model.cpu(), data, np.where(leader >= 0)[0])
+                if args.track and regime == "drift" and name == "T-Mamba":
+                    tracks[str(seed)] = track(model, data, delay, leader)
+                    with open(args.track, "w") as f:
+                        json.dump(tracks, f)
+                results[regime, name, seed] = round(mse, 4)
+                if args.out:
+                    with open(args.out, "a") as f:
+                        f.write(json.dumps(dict(model=name, data=regime, seed=seed, mse=round(mse, 4))) + "\n")
+            so_far = [v for (r, n, s), v in results.items() if (r, n) == (regime, name) and s in args.seeds]
+            print(f"{regime:6s} seed {seed} {name:28s} MSE {results[regime, name, seed]:.3f}   mean so far {np.mean(so_far):.3f}", flush=True)
 
 
 if __name__ == "__main__":

@@ -181,19 +181,22 @@ def test_regressions():
     assert torch.allclose(change(moments, w, a), (torch.einsum("bni,nir->bnr", s, w) + torch.einsum("bnkr,nk->bnr", g, a) - y).square()
                           .sum((0, 2)) - y.square().sum((0, 2)), atol=0.01)
 
-    response = Response(4, 3, 2, rank=3)                                 # full rank: 3 steps
-    e, phi, y = torch.randn(1200, response.n_in, 2), torch.randn(1200, 2), torch.randn(1200, 3, 2)
-    y = y + e[:, :3] + phi[:, :1, None] * e[:, 3:6]
-    response.identify([[v] for v in zip(e.split(200), phi.split(200), y.split(200))])
-    w = torch.cat([response.constant[None], torch.einsum("hi,ikf->khf", response.read, response.write)]).detach().requires_grad_()
-    loss = (torch.einsum("bk,khf,bfn->bhn", torch.cat([torch.ones(1200, 1), phi], 1), w, e) - y).square().sum()
-    size = e[:, :4].square().sum((0, 2)).mean() * torch.tensor([response.prior[0]] + 2 * [response.prior[1]])
-    loss = loss + (size * w.square().sum((1, 2))).sum()
-    assert torch.autograd.grad(loss, w)[0].abs().max() < 0.05 and response.prior[1] < 1, response.prior
-    weight = torch.tensor([1.0, 0.5, 2.0])                               # the penalty keeps the training at this solution as well
-    loss = (weight / (2 * response.scale) * (response(e, phi) - y).square().mean((0, 2))).mean()
-    pull = torch.autograd.grad(loss, list(response.parameters())), torch.autograd.grad(response.penalty(weight), list(response.parameters()))
-    assert max(v.abs().max() for v in pull[1]) > 1e-4 and all(torch.allclose(a, -b, atol=1e-5) for a, b in zip(*pull))
+    for recent in (4, 2):                                                # the clock-dependent part reads the whole window, or its last two steps
+        response = Response(4, 3, 2, rank=3, recent=recent)              # full rank: 3 steps
+        e, phi, y = torch.randn(1200, response.n_in, 2), torch.randn(1200, 2), torch.randn(1200, 3, 2)
+        y = y + e[:, :3] + phi[:, :1, None] * e[:, 6:9]
+        response.identify([[v] for v in zip(e.split(200), phi.split(200), y.split(200))])
+        w, c = (v.detach().requires_grad_() for v in (response.constant, torch.einsum("hi,ikf->khf", response.read, response.write)))
+        last = [i for i in range(9) if i == 8 or i % 4 >= 4 - recent]    # steps 0 to 3, their saturated copies, the level
+        forecast = w @ e + torch.einsum("bk,khf,bfn->bhn", phi, c, e[:, last])
+        assert torch.allclose(forecast, response(e, phi), atol=1e-4)
+        size = e[:, 4 - recent: 4].square().sum((0, 2)).mean() * response.prior
+        loss = (forecast - y).square().sum() + size[0] * w.square().sum() + size[1] * c.square().sum()
+        assert max(v.abs().max() for v in torch.autograd.grad(loss, (w, c))) < 0.05 and response.prior[1] < 1, response.prior
+        weight = torch.tensor([1.0, 0.5, 2.0])                           # the penalty keeps the training at this solution as well
+        loss = (weight / (2 * response.scale) * (response(e, phi) - y).square().mean((0, 2))).mean()
+        pull = torch.autograd.grad(loss, list(response.parameters())), torch.autograd.grad(response.penalty(weight), list(response.parameters()))
+        assert max(v.abs().max() for v in pull[1]) > 1e-4 and all(torch.allclose(a, -b, atol=1e-5) for a, b in zip(*pull))
 
 
 def test_priors():
@@ -286,13 +289,13 @@ def test_fit():
     assert fit(model, data, epochs=1, steps=1, mirror=5, verbose=False)["mirrored"] == 0.097
 
 
-def test_model():
+def test_model(size=96):
     """Selection starts at 0, both back ends agree, and no parameter is left without a gradient."""
     d = leaders(3000)
     t = torch.arange(3000)
     torch.manual_seed(0)
-    model = TMamba(96, 48, 4, 24, **SMALL).identify(d[:2400], t[:2400])
-    x, t0 = d.unfold(0, 96, 1)[2400:2800:20].transpose(1, 2), t[2400:2800:20]
+    model = TMamba(size, 48, 4, 24, **SMALL).identify(d[:2400], t[:2400])
+    x, t0 = d.unfold(0, size, 1)[2496 - size: 2896 - size: 20].transpose(1, 2), t[2496 - size: 2896 - size: 20]
     y = d.unfold(0, 48, 1)[2496:2896:20].transpose(1, 2)
     model.eval()
     with torch.no_grad():
@@ -314,6 +317,12 @@ def test_model():
     (model(x, t0) - y).abs().mean().backward()
     missing = [name for name, p in model.named_parameters() if p.grad is None]
     assert not missing, missing
+
+
+def test_window_lengths():
+    """The same holds for windows of other lengths."""
+    for size in (48, 192):
+        test_model(size)
 
 
 def test_gpu():

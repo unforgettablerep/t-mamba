@@ -2,6 +2,7 @@
 
     python scripts/benchmark.py --data_dir dataset --seeds 0 1 2 --jobs 4 --out results/benchmark.jsonl
     python scripts/benchmark.py --data_dir dataset --data ETTm1 Weather --set "leadlag=False" --name "no lead-lag" --horizons 1
+    python scripts/benchmark.py --data_dir dataset --data ETTm1 Weather ECL --horizons 1 --seq_len 336 --out results/lookback.jsonl
     python scripts/benchmark.py --data_dir dataset --seeds 0 1 2 --device cuda --out results/gpu/benchmark.jsonl --save_dir weights
 
 Results that are already in the output file are skipped, so an interrupted run can be continued.
@@ -20,9 +21,10 @@ HORIZONS = {"ETTh1": LONG, "ETTh2": LONG, "ETTm1": LONG, "ETTm2": LONG, "Weather
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--data", nargs="+", default=[name for name in HORIZONS if name not in ("PEMS03", "PEMS07", "NOAA")])
+    parser.add_argument("--data", nargs="+", default=[name for name in HORIZONS if name != "NOAA"])
     parser.add_argument("--data_dir", default="dataset")
     parser.add_argument("--horizons", type=int, default=4, help="use the first ... horizons")
+    parser.add_argument("--seq_len", type=int, default=96, help="length of the window")
     parser.add_argument("--seeds", type=int, nargs="+", default=[0])
     parser.add_argument("--jobs", type=int, default=1, help="runs at the same time")
     parser.add_argument("--threads", type=int, default=1, help="CPU threads per run")
@@ -38,7 +40,7 @@ def main():
     done = set()
     if os.path.exists(args.out):
         with open(args.out) as f:
-            done = {(r["model"], r["data"], r["pred_len"], r["seed"]) for r in map(json.loads, f)}
+            done = {(r["model"], r["data"], r["pred_len"], r["seed"]) for r in map(json.loads, f) if r["seq_len"] == args.seq_len}
     todo = [(name, horizon, seed) for seed in args.seeds for name in args.data for horizon in HORIZONS[name][: args.horizons]]
     todo = [job for job in todo if (args.name, *job) not in done]
     running, failed = [], 0
@@ -47,7 +49,7 @@ def main():
     while todo or running:
         while todo and len(running) < args.jobs:
             name, horizon, seed = todo.pop(0)
-            command = [sys.executable, "-m", "tmamba.train", "--data", name, "--pred_len", str(horizon), "--seed", str(seed),
+            command = [sys.executable, "-m", "tmamba.train", "--data", name, "--seq_len", str(args.seq_len), "--pred_len", str(horizon), "--seed", str(seed),
                        "--data_dir", os.path.abspath(args.data_dir), "--out", os.path.abspath(args.out), "--device", args.device,
                        "--epochs", str(args.epochs), "--steps", str(args.steps), "--threads", str(args.threads), "--name", args.name,
                        "--set", args.set]
