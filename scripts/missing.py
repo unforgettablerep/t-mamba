@@ -14,6 +14,7 @@ outage p    the share p of the variates has no value in the window; what they re
 """
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -118,6 +119,8 @@ def main():
     parser.add_argument("--longer", nargs=2, metavar=("PRED_LEN", "WEIGHTS"))
     parser.add_argument("--data_dir", default="dataset")
     parser.add_argument("--windows", type=int, default=1000, help="number of evenly spaced test windows")
+    parser.add_argument("--patterns", nargs="+", default=[], metavar="KIND:LEVEL", help="only these, e.g. point:0.5 late:24")
+    parser.add_argument("--no_check", action="store_true", help="also the repair without the check whether a variate has left the statistics of the training part")
     parser.add_argument("--threads", type=int, default=1)
     parser.add_argument("--name", default="T-Mamba")
     parser.add_argument("--out", default="")
@@ -133,11 +136,14 @@ def main():
     last = int(data.starts["test"][0]) + 96                              # end of the validation part
     later = data.x[data.n_train: last], data.clock[data.n_train: last]
     repairs = {"repair, own": Repair(96, data.n_vars, n_neighbours=0), "repair": Repair(96, data.n_vars)}
+    if args.no_check:
+        repairs["repair, no check"] = Repair(96, data.n_vars, limit=math.inf)
     for repair in repairs.values():
         repair.identify(x, clock, calendar, later)
     starts = data.starts["test"]
     starts = starts[np.linspace(0, len(starts) - 1, min(len(starts), args.windows)).astype(int)]
-    out = evaluate(model, repairs, calendar, data, starts, longer)
+    patterns = [(kind, float(level) if "." in level else int(level)) for kind, level in (p.split(":") for p in args.patterns)] or PATTERNS
+    out = evaluate(model, repairs, calendar, data, starts, longer, patterns)
     base = out["complete"]["complete"]
     print(f"{args.data}-{args.pred_len} {len(starts)} windows, complete " + ", ".join(f"{e[0]:.4f}/{e[1]:.4f}" for e in out["complete"].values()) + f" ({time.time() - start:.0f} s), level variance {repairs['repair'].level.mean():.2f}")
     for k, v in out.items():
