@@ -7,11 +7,12 @@
 #     PRINT=1 bash scripts/gpu.sh ablation                                                 only prints the commands, runs nothing
 #
 # check         the GPU, the self checks, the data files, two training steps of every model
-# benchmark     T-Mamba on 11 data sets, 4 horizons, all seeds; robustness and cases use its weights
+# benchmark     T-Mamba on 11 data sets, 4 horizons, all seeds; robustness, missing and cases use its weights
 # baselines     trains the baselines for robustness and cases
 # efficiency    parameters, time per step, memory, growth with the number of variates; nothing else may use the GPU meanwhile
 # ablation      T-Mamba without one of its parts
 # robustness    noise, missing values and spikes in the windows (after benchmark and baselines)
+# missing       missing, late and silent variates: the fills of common practice against the repair (after benchmark; runs on the CPU)
 # sensitivity   one hyperparameter changed at a time
 # cases         forecasts of single variates (after benchmark and baselines)
 # extras        synthetic series with known delays, air pressure (downloads 320 MB), rolling origins
@@ -97,6 +98,7 @@ ablation() {
   without "no mirror" "mirror=0" --data ETTh1 ETTm2
   without "both carried" "carry=(True,True)" --data ETTh1 ETTh2 ETTm1 ETTm2 Weather Exchange Solar PEMS08 --horizons 1
   without "half mirrored" "mirror=1000000000" --data ETTm1 ETTm2 Weather ECL Traffic Solar PEMS04 PEMS08 --horizons 1
+  without "no last year" "year=False" --data ECL Traffic                                           # elsewhere the memory does not reach the test part
 }
 
 robustness() {
@@ -109,6 +111,16 @@ robustness() {
   disturb T-Mamba Weather 96 0 --same 1 2 --each "$OUT/robustness_variates.jsonl"                                                       # the same noise in two variates
   disturb DLinear-raw Exchange 96 0 --each "$OUT/robustness_variates.jsonl"                                                             # for the case of Exchange
   for d in ETTm1 ETTm2 Weather; do disturb T-Mamba $d 96 0 --parts "$OUT/robustness_parts.jsonl"; done                                  # which part passes the noise on
+  wait
+}
+
+missing() {
+  for d in ETTh1 ETTh2 ETTm1 ETTm2 Weather Exchange ECL Traffic Solar PEMS04 PEMS08; do
+    [[ $d == PEMS* ]] && h=48 longer=96 || h=96 longer=192
+    grep -qs "\"data\": \"$d\"" "$OUT/missing.jsonl" && continue
+    start "$PYTHON" scripts/missing.py --data $d --pred_len $h --weights "$W/T-Mamba_${d}_${h}_0.pt" --longer $longer "$W/T-Mamba_${d}_${longer}_0.pt" \
+      --data_dir "$DATA" "${CPU[@]}" --out "$OUT/missing.jsonl"
+  done
   wait
 }
 
@@ -152,11 +164,12 @@ tables() {
   show "Ablation at every horizon" ablation "$own" "$OUT/ablation.jsonl" --variants --data ETTh2 ETTm1 Weather Exchange
   show "Ablation at the shortest horizon" ablation "$own" "$OUT/ablation.jsonl" --variants --horizon 0 --data ETTh2 ETTm1 Weather Exchange Solar PEMS08
   show "Robustness" robustness "$OUT/robustness.jsonl" --robustness
+  show "Missing, late and silent variates" missing "$OUT/missing.jsonl" --missing
   show "Sensitivity" sensitivity "$own" "$OUT/sensitivity.jsonl" --variants --horizon 0 --data ETTh1 ETTh2 ETTm1 Weather Exchange
   show "Rolling origins" rolling "$OUT/rolling.jsonl" --rolling
 }
 
-ALL="check benchmark baselines efficiency ablation robustness sensitivity cases extras tables"
+ALL="check benchmark baselines efficiency ablation robustness missing sensitivity cases extras tables"
 
 main() {                                                                                           # a function: bash has read the whole file before the first run starts
   for part in "$@"; do [[ " $ALL " == *" $part "* ]] || { echo "unknown part $part, there are: $ALL"; exit 1; }; done

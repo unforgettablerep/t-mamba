@@ -1,9 +1,12 @@
-"""The carried state: calendar and level of every variate.
+"""The carried state: calendar, level and the same season of the year before, for every variate.
 
-Both are states of a linear system that keep running over the forecast origin.  They are identified in closed form on the
-training part and always out of sample: what was fitted to the first blocks of the training part has to forecast the next
+Calendar and level are states of a linear system that keep running over the forecast origin.  They are identified in closed form
+on the training part and always out of sample: what was fitted to the first blocks of the training part has to forecast the next
 block.  A calendar that does not persist gets the gain 0, a level that never returns gets the decay 0.  This one rule holds
 for every variate of every data set; series without a calendar or with drifting levels need no switch.
+
+If the training part is longer than a year, the state also remembers how the series differed from its calendar in the same season
+of the year before (`remember`).  This memory is a table of the training part; it is never updated with later values.
 """
 import math
 
@@ -43,6 +46,9 @@ class CarriedState(nn.Module):
         self.register_buffer("relax", torch.ones(pred_len, n_vars))      # how the level in the innovation goes on, 1 -> 0
         self.register_buffer("range", torch.ones(n_vars))                # largest level of the training part
         self.register_buffer("steps", torch.arange(1, pred_len + 1)[:, None] / seq_len)
+        self.year = 52 * week                                            # so many steps ago it was the same day of the week and the same season
+        self.register_buffer("memory", torch.zeros(0, n_vars))           # [clock, N] what did not follow the calendar a year before, or empty
+        self.register_buffer("recall", torch.zeros(pred_len))            # how much of it returns, see `remember`
 
     def forward(self, x, t0, sign=None):
         """window x [B, L, N], clock of its first row t0 [B], sign [B, 1, 1] of mirrored windows
@@ -56,7 +62,41 @@ class CarriedState(nn.Module):
         c = c * self.amplitude(x, c[:, :size], F.softplus(5 * self.trust) / 5)
         inside = (2 - level.abs() / self.range).clamp(0, 1)              # a level beyond the training part has moved for good
         back = inside * (1 - torch.exp(-self.rate * self.steps)) * level                               # the way back [B, H, N]
+        last = self.last_year(t0)
+        if last is not None:
+            c = torch.cat([c[:, :size], c[:, size:] + self.recall[:, None] * (last if sign is None else last * sign)], 1)
         return mean + c[:, size:] - back, x - c[:, :size] + back[:, -1:], c
+
+    def _load_from_state_dict(self, state, prefix, *args):
+        if prefix + "memory" in state:                                   # its length depends on the training part
+            self.memory = self.memory.new_empty(state[prefix + "memory"].shape)
+        super()._load_from_state_dict(state, prefix, *args)
+
+    def last_year(self, t0):
+        """clock of the windows [B] -> what followed a year before, relative to the window a year before [B, H, N]; 0 without a memory"""
+        if not len(self.memory):
+            return None
+        t = t0[:, None] + torch.arange(self.seq_len + self.pred_len, device=t0.device)
+        m = self.memory[t.clamp(max=len(self.memory) - 1)] * ((t0 >= self.year) & (t[:, -1] < len(self.memory)))[:, None, None]
+        return m[:, self.seq_len:] - m[:, : self.seq_len].mean(1, keepdim=True)
+
+    @torch.no_grad()
+    def remember(self, x, t, weeks=4):
+        """x [T, N]: the training part, t [T]: its clock.  Same week of the previous year: the weighted mean over this week and the `weeks` before
+        and after it, all of them long past, of the distance between the series and its calendar."""
+        if t[-1] < self.year + self.seq_len + self.pred_len:             # no window of the training part has a memory
+            return False
+        size = int(t[-1]) + 1
+        rest, seen = x.new_zeros(size, x.shape[1]), x.new_zeros(size, 1)
+        rest[t], seen[t] = x - self.calendar[-1][t % self.week], 1.0
+        total, count = x.new_zeros(size + self.year, x.shape[1]), x.new_zeros(size + self.year, 1)
+        for k in range(-weeks, weeks + 1):
+            shift = self.year + k * self.week
+            some, weight = slice(shift, min(size + shift, len(total))), weeks + 1 - abs(k)
+            total[some] += weight * rest[: some.stop - some.start]
+            count[some] += weight * seen[: some.stop - some.start]
+        self.memory = total / count.clamp(min=1)
+        return True
 
     def at(self, t):
         """clock t [...] -> calendar [..., N]"""
@@ -82,10 +122,9 @@ class CarriedState(nn.Module):
 
         later = range(1, self.n_blocks)
         before, alone = [fit(range(k)) for k in later], [fit([k]) for k in later]
-        # persistence of a mode: regression of its coefficient in block k on its coefficient in the blocks before k
         inner = lambda u, v: (u * v)[:-1].unflatten(0, (2, -1)).sum(0)   # cos and sin of a mode belong together
-        keep = sum(inner(u, v) for u, v in zip(before, alone)) / sum(inner(u, u) for u in before).clamp(min=1e-9)
-        keep = keep.clamp(0, 1).repeat(2, 1) * self.use_calendar
+        keep = self._persistence(torch.stack([inner(u, v) for u, v in zip(before, alone)]), torch.stack([inner(u, u) for u in before]))
+        keep = keep.repeat(2, 1) * self.use_calendar
         self.persistence.copy_(keep)
         for k in range(self.n_blocks):
             self.calendar[k] = self.modes @ (keep * fit(j for j in range(self.n_blocks) if j != k)[:-1])
@@ -115,6 +154,27 @@ class CarriedState(nn.Module):
             keep = torch.exp(-self.rate * self.steps)
             self.relax.copy_(torch.where(self.rate > 0, (keep - keep[-1:]) / (1 - keep[-1:]).clamp(min=1e-6), 1.0))
             self.range.copy_(largest)
+
+    def _persistence(self, cross, power):
+        """Regression of the coefficient of a mode in a block on its coefficient in the blocks before it, 0 .. 1; cross, power
+        [blocks, K, N]: products of the two and of the latter with itself.  The slope of a single mode of a single variate is noisy.  It is
+        drawn towards the common slope of its group (harmonics of the day, all other modes) as far as the slopes of the group do
+        not scatter more than their noise explains (empirical Bayes, a random effects model)."""
+        total, base = cross.sum(0), power.sum(0).clamp(min=1e-9)
+        slope, keep = total / base, torch.zeros_like(total)
+        daily = torch.arange(1, len(slope) + 1) % 7 == 0
+        for group in (daily, ~daily):
+            if not group.any():
+                continue
+            new = ((cross - slope * power)[:, group].square() / power[:, group].clamp(min=1e-9)).sum(0) / (len(cross) - 1)
+            noise = new.mean(0, keepdim=True) * new.mean(1, keepdim=True) / new.mean().clamp(min=1e-12) / base[group]
+            common, spread = total[group].sum() / base[group].sum(), noise.new_tensor(1e-2)
+            for _ in range(100):                                         # common slope, variance of the true slopes around it
+                count = 1 / (spread + noise)
+                common = (count * slope[group]).sum() / count.sum()
+                spread = ((count ** 2 * ((slope[group] - common) ** 2 - noise)).sum() / (count ** 2).sum()).clamp(min=1e-5)
+            keep[group] = common + (slope[group] - common) * spread / (spread + noise)
+        return keep.clamp(0, 1)
 
     def _decay(self, kept, n):
         """kept [N, H]: regression of the innovation after h steps on the level of the window -> rate of the decay, 0 for a decay

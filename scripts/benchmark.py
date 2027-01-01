@@ -1,10 +1,11 @@
 """The whole benchmark: the same command for every data set, only the name of the data set and the horizon differ.
 
-    python scripts/benchmark.py --data_dir dataset --seeds 0 1 2 --jobs 4 --out results/benchmark.jsonl
+    python scripts/benchmark.py --data_dir dataset --seeds 0 1 2 --jobs 4 --out results/benchmark_v2.jsonl
     python scripts/benchmark.py --data_dir dataset --data ETTm1 Weather --set "leadlag=False" --name "no lead-lag" --horizons 1
     python scripts/benchmark.py --data_dir dataset --seeds 0 1 2 --device cuda --out results/gpu/benchmark.jsonl --save_dir weights
 
-Results that are already in the output file are skipped, so an interrupted run can be continued.
+Results that are already in the output file are skipped, so an interrupted run can be continued.  results/benchmark.jsonl belongs to the first version
+of the model.
 """
 import argparse
 import json
@@ -31,7 +32,7 @@ def main():
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--set", default="", help='ablations only, e.g. "leadlag=False"')
     parser.add_argument("--name", default="T-Mamba")
-    parser.add_argument("--out", default="results/benchmark.jsonl")
+    parser.add_argument("--out", default="results/benchmark_v2.jsonl")
     parser.add_argument("--save_dir", default="", help="also write the weights to this folder: NAME_DATA_HORIZON_SEED.pt")
     args = parser.parse_args()
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")

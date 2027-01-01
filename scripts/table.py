@@ -1,10 +1,13 @@
 """Markdown tables of the results in results/*.jsonl.
 
-    python scripts/table.py results/benchmark.jsonl              averages over the horizons next to published results
-    python scripts/table.py results/benchmark.jsonl --part carried    the same for one stream alone (carried, reset) or before the training (start)
-    python scripts/table.py results/benchmark.jsonl --full       every horizon, also the closed form and every stream alone
+    python scripts/table.py results/benchmark_v2.jsonl --against results/benchmark.jsonl     averages over the horizons, next to those of the
+                                                                                             first version and to published results
+    python scripts/table.py results/benchmark_v2.jsonl --part carried    the same for one stream alone (carried, reset) or before the training (start)
+    python scripts/table.py results/benchmark_v2.jsonl --full    every horizon, also the closed form and every stream alone
     python scripts/table.py results/benchmark.jsonl results/ablation.jsonl --variants    change against the full model
-    python scripts/table.py results/benchmark.jsonl results/noaa.jsonl --found           what the training parts contain
+    python scripts/table.py results/benchmark_v2.jsonl --found   what the training parts contain
+    python scripts/table.py results/benchmark_v2.jsonl --versions results/benchmark.jsonl    change of every task against the first version
+    python scripts/table.py results/missing.jsonl --missing      errors if entries of the windows are missing, for every fill
     python scripts/table.py results/rolling.jsonl --rolling      errors of the folds of scripts/rolling.py
     python scripts/table.py results/efficiency.jsonl --efficiency    size, time and memory of the models, median of the measurements
     python scripts/table.py results/robustness.jsonl --robustness    errors on clean windows and their change on disturbed ones
@@ -18,12 +21,18 @@ import statistics
 NAMES = ("ETTh1", "ETTh2", "ETTm1", "ETTm2", "Weather", "Exchange", "ECL", "Traffic", "Solar", "PEMS04", "PEMS08")
 HORIZONS = {name: (12, 24, 48, 96) if name.startswith("PEMS") else (24, 48, 96) if name == "NOAA" else (96, 192, 336, 720)
             for name in (*NAMES, "PEMS03", "PEMS07", "NOAA")}
-# Published averages (MSE, MAE) with a look-back of 96 steps, copied from the papers and not rerun.
+# Published averages (MSE, MAE) with a look-back of 96 steps, copied from the papers and not rerun.  Order of the values: NAMES.
 PUBLISHED = {
-    "vLinear (2026)": ((.416, .420), (.358, .385), (.369, .378), (.268, .310), (.233, .256), None, (.153, .245), (.440, .252),
-                       (.209, .226), None, (.111, .195)),                # arXiv 2601.13768, from secondary sources: check them against the paper
+    "vLinear (2026)": ((.416, .420), (.358, .385), (.369, .378), (.268, .310), (.233, .256), (.341, .391), (.153, .245), (.440, .252),
+                       (.209, .226), (.090, .190), (.111, .195)),        # arXiv 2601.13768, Tables 27 and 28; also the source of SimpleTM and TQNet
+    "CvLoss (2026)": ((.419, .427), (.359, .391), (.372, .381), (.270, .317), (.236, .260), None, (.157, .252), (.407, .254),
+                      (.218, .254), None, None),                         # arXiv 2608.05742, Table 1; its averages over PEMS leave out 96 steps
+    "GTR (2026)": ((.439, .434), (.372, .400), (.367, .389), (.268, .315), (.239, .268), None, (.166, .260), (.470, .280),
+                   (.194, .245), None, None),                            # arXiv 2602.10847
     "OLinear": ((.424, .424), (.367, .388), (.374, .377), (.270, .313), (.237, .260), (.355, .399), (.159, .248), (.451, .247),
                 (.215, .217), (.091, .190), (.113, .194)),               # arXiv 2505.08550, Tables 1 and 15
+    "SimpleTM": ((.422, .428), (.353, .391), (.381, .396), (.275, .322), (.243, .271), None, (.166, .260), (.444, .289), (.184, .247), None, None),
+    "TQNet": ((.441, .434), (.378, .402), (.377, .393), (.277, .323), (.242, .269), None, (.164, .259), (.445, .276), (.198, .256), None, None),
     "TimeMixer++": ((.419, .432), (.339, .380), (.369, .378), (.269, .320), (.226, .262), (.357, .409), (.165, .253), (.416, .264),
                     (.203, .258), (.136, .251), (.200, .279)),           # as reported in arXiv 2505.08550
     "S-Mamba": ((.455, .450), (.381, .405), (.398, .405), (.288, .332), (.251, .276), (.367, .408), (.170, .265), (.414, .276),
@@ -149,11 +158,52 @@ def robustness(paths):
                   + " | ".join("{:+.1f} % / {:+.1f} %".format(*(100 * (a / b - 1) for a, b in zip(errors[key], clean))) for key in levels) + " |")
 
 
+def versions(own, old):
+    """change of the errors against another version of the model, mean over the seeds that both have, geometric mean over the tasks"""
+    change = {}
+    for key in own:
+        seeds = set(own[key]) & set(old.get(key, {}))
+        if seeds:
+            change[key] = [math.log(mean([own[key][s][k] for s in seeds]) / mean([old[key][s][k] for s in seeds])) for k in ("mse", "mae")]
+    print("| MSE / MAE | 1st horizon | 2nd | 3rd | 4th | mean |\n|" + "---|" * 6)
+    show = lambda v: "{:+.1f} % / {:+.1f} %".format(*(100 * (math.exp(c) - 1) for c in v)) if v else ""
+    for name in NAMES:
+        cells = [change.get((name, h)) for h in HORIZONS[name]]
+        if any(cells):
+            print(f"| {name} | " + " | ".join(map(show, [*cells, [mean(c) for c in zip(*filter(None, cells))]])) + " |")
+    print(f"| {len(change)} tasks | | | | | " + show([mean(c) for c in zip(*change.values())]) + " |")
+
+
+def missing(paths):
+    """change of the MSE against complete windows, geometric mean over the data sets, and for every data set"""
+    names = {"mean": "mean of the training part", "forward": "last value", "linear": "linear interpolation", "seasonal": "same time of the next cycle",
+             "older window": "forecast from an older window", "repair, own": "repair, own variate only", "repair": "repair"}
+    with open(paths[0]) as f:
+        rows = [json.loads(line) for line in f]
+    patterns = [p for p in rows[0]["errors"] if p != "complete"]
+
+    def change(r, p, k):
+        return r["errors"][p][k][0] / r["errors"]["complete"]["complete"][0]
+
+    print(f"| {len(rows)} data sets | " + " | ".join(patterns) + " |\n|" + "---|" * (len(patterns) + 1))
+    for k, label in names.items():
+        cells = [[math.log(change(r, p, k)) for r in rows if k in r["errors"][p]] for p in patterns]
+        if any(cells):
+            print(f"| {label} | " + " | ".join("{:+.1f} %".format(100 * (math.exp(mean(v)) - 1)) if v else "" for v in cells) + " |")
+    print("\n| linear interpolation / repair | MSE / MAE, complete | " + " | ".join(patterns) + " |\n|" + "---|" * (len(patterns) + 2))
+    for r in rows:
+        print("| {}-{} | {:.3f} / {:.3f} | ".format(r["data"], r["pred_len"], *r["errors"]["complete"]["complete"])
+              + " | ".join("{:+.1f} % / {:+.1f} %".format(*(100 * (change(r, p, k) - 1) for k in ("linear", "repair"))) for p in patterns) + " |")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("files", nargs="+")
     parser.add_argument("--part", choices=("start", "carried", "reset"), default="", help="the closed form, or one stream of the trained model alone")
     parser.add_argument("--full", action="store_true")
+    parser.add_argument("--against", default="", help="results of another version of the model, shown next to the published ones")
+    parser.add_argument("--versions", default="", help="results of another version of the model: change of every task, same seeds")
+    parser.add_argument("--missing", action="store_true")
     parser.add_argument("--variants", action="store_true")
     parser.add_argument("--data", nargs="+", default=[], help="with --variants: only these data sets")
     parser.add_argument("--horizon", type=int, help="with --variants: only this horizon, 0: the shortest, 3: the longest")
@@ -164,13 +214,15 @@ def main():
     parser.add_argument("--robustness", action="store_true")
     parser.add_argument("--model", default="T-Mamba")
     args = parser.parse_args()
-    for name, show in (("rolling", rolling), ("efficiency", efficiency), ("robustness", robustness)):
+    for name, show in (("rolling", rolling), ("efficiency", efficiency), ("robustness", robustness), ("missing", missing)):
         if getattr(args, name):
             return show(args.files)
     runs = load(args.files)
     own = runs[args.model]
     if args.found:
         found(own)
+    elif args.versions:
+        versions(own, load([args.versions])[args.model])
     elif args.full:
         print("| data | H | MSE | MAE | carried alone | reset alone | belief | closed form | seeds |\n|---|---|---|---|---|---|---|---|---|")
         for (name, h), seeds in sorted(own.items(), key=lambda c: (list(HORIZONS).index(c[0][0]), c[0][1])):
@@ -182,18 +234,24 @@ def main():
     elif args.variants:
         variants(runs, own, args.model, args.data, args.horizon, args.only)
     else:
-        print("| MSE / MAE | " + args.model + " | " + " | ".join(PUBLISHED) + " |\n|" + "---|" * (len(PUBLISHED) + 2))
-        ratio = {k: [] for k in PUBLISHED}
+        others = dict(PUBLISHED)
+        if args.against:
+            old = load([args.against])[args.model]
+            others = {"first version": [average(old, name, args.part) for name in NAMES], **others}
+        others = {k: v for k, v in others.items() if any(e and average(own, name, args.part) for e, name in zip(v, NAMES))}
+        print("| MSE / MAE | " + args.model + " | " + " | ".join(others) + " |\n|" + "---|" * (len(others) + 2))
+        ratio = {k: [] for k in others}
         for i, name in enumerate(NAMES):
             mine = average(own, name, args.part)
-            for k, v in PUBLISHED.items():
+            for k, v in others.items():
                 if mine and v[i]:
                     ratio[k].append([math.log(a / b) for a, b in zip(mine, v[i])])
             print(f"| {name} | " + ("{:.3f} / {:.3f}".format(*mine) if mine else "") + " | "
-                  + " | ".join("{:.3f} / {:.3f}".format(*v[i]) if v[i] else "" for v in PUBLISHED.values()) + " |")
-        if any(ratio.values()):
+                  + " | ".join("{:.3f} / {:.3f}".format(*v[i]) if v[i] else "" for v in others.values()) + " |")
+        if ratio:
             print(f"| {args.model} against it | | " + " | ".join(
                 "{:+.1f} % / {:+.1f} %".format(*(100 * (math.exp(mean(c)) - 1) for c in zip(*r))) for r in ratio.values()) + " |")
+            print(f"| data sets with a lower error | | " + " | ".join("{} / {} of {}".format(*(sum(v < 0 for v in c) for c in zip(*r)), len(r)) for r in ratio.values()) + " |")
 
 
 if __name__ == "__main__":

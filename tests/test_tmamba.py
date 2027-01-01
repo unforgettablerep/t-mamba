@@ -1,20 +1,22 @@
-"""Self checks (about a minute on a CPU):  python tests/test_tmamba.py"""
+"""Self checks (about two minutes on a CPU):  python tests/test_tmamba.py"""
 import copy
 import math
 import os
 import sys
+import tempfile
 
 import numpy as np
 import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from tmamba import TMamba, mamba3
+from tmamba import TMamba, mamba3, train
 from tmamba.carried import CarriedState
 from tmamba.data import Series
 from tmamba.identification import cross_validate, significant
 from tmamba.leadlag import Exchange, LeadLag, change, regress
+from tmamba.repair import Repair
 from tmamba.response import Response
-from tmamba.train import evaluate, fit
+from tmamba.train import evaluate, fit, step_back
 
 torch.set_num_threads(1)                                                 # test_fit compares bit by bit; with several threads the rounding differs from run to run
 
@@ -78,6 +80,58 @@ def test_level():
     assert (y[0, -1, 1] - level[1]).abs() < 0.05 and z[0, :, 1].mean().abs() < 1e-5                    # stays: no information
     assert (y[0, -1, 0] - level[0]).abs() > 0.3 * level[0].abs() and z[0, :, 0].mean().abs() > 0.3 * level[0].abs()
     assert state.relax[0, 0] > 0.9 and state.relax[-1, 0] == 0 and (state.relax[:, 1] == 1).all()
+
+
+def test_persistence():
+    """The slopes of single modes are drawn towards their group as far as they do not differ from it by more than their noise."""
+    torch.manual_seed(0)
+    power, true = 100 * torch.ones(4, 84, 6), torch.zeros(84, 6)
+    true[6::7] = torch.tensor([0.9, 0.9, 0.9, 0.9, 0.9, 0.2])            # the harmonics of the day persist, in one variate less than in the others
+    cross = true * power + 3 * power.sqrt() * torch.randn(4, 84, 6)      # standard error of a single slope: 0.15
+    raw, keep = cross.sum(0) / power.sum(0), CarriedState(6, 96, 96, 24)._persistence(cross, power)
+    other = torch.arange(1, 85) % 7 != 0
+    assert raw[other].abs().max() > 0.35 and keep[other].max() < 0.2, keep[other].max()
+    assert (keep - true)[6::7].square().mean() < 0.8 * (raw - true)[6::7].square().mean() and keep[6::7, 5].mean() < 0.45, keep[6::7]
+
+
+def test_last_year():
+    """A daily profile that changes with the season is remembered from the training part; without a season or a full year nothing is recalled."""
+    torch.manual_seed(0)
+    t, year = torch.arange(20000), 52 * 168
+    day, noise = 2 * math.pi * t / 24, torch.randn(20000, 2)
+    season = (torch.sin(2 * math.pi * t / year) * torch.sin(2 * day))[:, None]
+    only = dict(carry=(True,), leadlag=False, exchange=False, selection=False, **SMALL)
+    recall = []
+    for size, n in ((0.8, 20000), (0.0, 20000), (0.8, 8000)):
+        state = TMamba(96, 48, 2, 24, **only).identify((torch.sin(day)[:, None] + size * season + noise)[:n], t[:n]).streams[0].carried
+        recall.append(state.recall.mean().item())
+    assert recall[0] > 0.05 and recall[1] == recall[2] == 0 and len(state.memory) == 0, recall
+    model = TMamba(96, 48, 2, 24, **only).identify((torch.sin(day)[:, None] + 0.8 * season + 0.3 * noise)[:19000], t[:19000])
+    state = model.streams[0].carried
+    assert len(state.memory) == 19000 + year                             # made of the training part alone, therefore it reaches one year further
+    assert (state.last_year(torch.tensor([100, 19000 + year - 100])) == 0).all()                       # no year before, no training part a year before
+    truth = 0.8 * (season[19596:19644] - season[19500:19596].mean())
+    assert (state.last_year(torch.tensor([19500]))[0] - truth).square().mean() < 0.2 * truth.square().mean()
+    other = TMamba(96, 48, 2, 24, **only)
+    other.load_state_dict(model.state_dict())                            # the size of the table is part of the state
+    assert torch.equal(other.streams[0].carried.memory, state.memory)
+
+
+def test_trust():
+    """Later data decide how far a window may correct the amplitude of the calendar: no variate gets worse on them, a noisy one gets better."""
+    torch.manual_seed(0)
+    t = torch.arange(6000)
+    profile = torch.sin(2 * math.pi * t / 24)[:, None]
+    x = (1 + 0.5 * torch.sin(2 * math.pi * t / 1500)[:, None]) * profile + 0.5 * torch.randn(6000, 2)                   # windows are informative
+    later = profile + torch.tensor([3.0, 0.1]) * torch.randn(6000, 2)    # now they are not (variate 0)
+    starts = torch.arange(0, 5000, 10)
+    view = later.unfold(0, 144, 1)[starts].transpose(1, 2)
+    errors = []
+    for held_out in (None, lambda: [(view[:, :96], starts, view[:, 96:])]):
+        model = TMamba(96, 48, 2, 24, carry=(True,), leadlag=False, exchange=False, selection=False, **SMALL).identify(x, t, held_out=held_out)
+        with torch.no_grad():
+            errors.append((model(view[:, :96], starts) - profile[starts[:, None] + torch.arange(96, 144)]).square().mean((0, 1)))
+    assert model.streams[0].trusted[0] < 2 and errors[1][0] < 0.9 * errors[0][0] and errors[1][1] < 1.1 * errors[0][1], (errors, model.streams[0].trusted)
 
 
 SMALL = dict(n_day=1, n_week=1)                                          # a coarse clock: the regressions of the tests take seconds
@@ -284,6 +338,87 @@ def test_fit():
     assert runs[0][0]["val"] == runs[1][0]["val"] and runs[0][0]["mae"] != runs[1][0]["mae"]
     assert runs[0][0]["mirrored"] == 0.5                                 # room for 47 windows that do not overlap: as many mirrored ones
     assert fit(model, data, epochs=1, steps=1, mirror=5, verbose=False)["mirrored"] == 0.097
+
+
+def test_step_back():
+    """A stream whose trained weights are worse than the closed form goes back to it, a stream that has improved stays where it is."""
+    d = leaders(2400)
+    data = Series(d.numpy(), np.arange(2400), 24, 96, 48, (1680, 1920, 2400))
+    torch.manual_seed(0)
+    model = TMamba(96, 48, 4, 24, **SMALL).identify(d[:1680], torch.arange(1680))
+    good = copy.deepcopy(model.state_dict())
+    first = {k: v + 0.3 * torch.randn_like(v) if k.startswith("streams.1.response.") and v.is_floating_point() else v for k, v in good.items()}
+    last = {k: v + 0.3 * torch.randn_like(v) if k.startswith("streams.0.response.") and v.is_floating_point() else v for k, v in good.items()}
+    model.load_state_dict(last)                                          # stream 0: spoiled by the training, stream 1: repaired by it
+    assert step_back(model, first, data, 1) == [0.0, 1.0]
+    assert all(torch.equal(v, good[k]) for k, v in model.state_dict().items())
+
+
+def test_checkpoint():
+    """A training that was interrupted ends with the same weights as one that was not."""
+    d, states = leaders(2400), []
+    data = Series(d.numpy(), np.arange(2400), 24, 96, 48, (1680, 1920, 2400))
+    replace = os.replace
+
+    def interrupt(*paths):
+        replace(*paths)
+        raise KeyboardInterrupt
+
+    with tempfile.TemporaryDirectory() as folder:
+        for path in ("", os.path.join(folder, "run.part")):
+            for attempt in range(2 if path else 1):
+                torch.manual_seed(0)
+                model = TMamba(96, 48, 4, 24, **SMALL)
+                train.os.replace = interrupt if path and attempt == 0 else replace
+                try:
+                    result = fit(model, data, epochs=2, steps=20, verbose=False, checkpoint=path)
+                except KeyboardInterrupt:
+                    continue
+                finally:
+                    train.os.replace = replace
+                states.append((model.state_dict(), result["mse"], result["found"]))
+    assert len(states) == 2 and states[0][1:] == states[1][1:]
+    assert all(torch.equal(v, states[1][0][k]) for k, v in states[0][0].items())
+
+
+def test_repair():
+    """The repair is the conditional mean of what is missing; hidden values have no influence, observed values and complete windows stay as they are."""
+    torch.manual_seed(0)
+    n, size, keep = 20000, 48, 0.9
+    e, x = torch.randn(n, 3), torch.zeros(n, 3)
+    e[:, 1] = 0.9 * e[:, 0] + 0.19 ** 0.5 * e[:, 1]                      # variates 0 and 1 belong together
+    for k in range(1, n):
+        x[k] = keep * x[k - 1] + e[k]
+    x[16000:, 2] += 10                                                   # a level that moves after the training part
+    clock, calendar = torch.arange(n), lambda t: torch.zeros(*t.shape, 3)
+    repair = Repair(size, 3, n_neighbours=1, shrink=0.0).identify(x[:16000], clock[:16000], calendar, (x[16000:18000], clock[16000:18000]))
+    assert repair.near[0].tolist() == [0, 1] and repair.level[2] > 1 and (repair.level[:2] <= 0.1).all(), repair.level
+    starts = torch.arange(18000, n - 2 * size, 3)
+    w = x[starts[:, None] + torch.arange(2 * size)]
+    seen = torch.ones_like(w, dtype=torch.bool)
+    assert torch.equal(repair(w, starts, seen, calendar), w[:, size:])
+    seen[:, size + 10: size + 14, 0] = seen[:, -6:, 2] = False           # a gap of variate 0, variate 2 is six steps late
+    out = repair(w, starts, seen, calendar)
+    assert torch.equal(out, repair(torch.where(seen, w, 1e6), starts, seen, calendar)) and torch.equal(out[seen[:, size:]], w[:, size:][seen[:, size:]])
+    # the exact conditional mean of variate 0, from the process itself
+    step, u = torch.arange(2 * size).double(), torch.arange(size + 10, size + 14)
+    decay = keep ** (step[:, None] - step).abs() / (1 - keep ** 2)
+    whole = torch.cat([torch.cat([decay, 0.9 * decay], 1), torch.cat([0.9 * decay, decay], 1)])
+    o = torch.cat([seen[0, :, 0], torch.arange(2 * size) >= size]).nonzero()[:, 0]
+    exact = w[:, :, :2].transpose(1, 2).flatten(1)[:, o].double() @ torch.linalg.solve(whole[o][:, o], whole[o][:, u])
+    truth = w[:, u, 0]
+    ratio = (out[:, 10:14, 0] - truth).square().mean() / (exact - truth).square().mean()
+    assert ratio < 1.03, ratio
+    late = (out[:, -6:, 2] - w[:, -6:, 2]).square().mean() / ((1 - keep ** (2 * torch.arange(1, 7.0))) / (1 - keep ** 2)).mean()
+    assert late < 1.25, late                                             # nearly as good as if the new level were known
+    # variate 1 reads 50 times as much as before: its gaps are interpolated, and variate 0 does not rely on it any more
+    w[:, :, 1] *= 50
+    seen[:, size + 20: size + 23, 1] = seen[:, -2:, 1] = False
+    out, share = repair(w, starts, seen, calendar), torch.arange(1, 4) / 4
+    a, b = w[:, size + 19, 1, None], w[:, size + 23, 1, None]
+    assert torch.allclose(out[:, 20:23, 1], a + (b - a) * share, atol=1e-3) and torch.equal(out[:, -2:, 1], w[:, -3, 1, None].expand(-1, 2))
+    alone = Repair(size, 3, n_neighbours=0).identify(x[:16000], clock[:16000], calendar, (x[16000:18000], clock[16000:18000]))
+    assert torch.allclose(out[:, 10:14, 0], alone(w, starts, seen, calendar)[:, 10:14, 0], atol=1e-4)
 
 
 def test_model():
