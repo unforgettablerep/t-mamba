@@ -301,7 +301,7 @@ mkdir -p results/gpu && cp -r results/*.jsonl results/cases results/gpu/
 bash scripts/gpu.sh check lookback ablation extras relations tables       # 环境变量同上；也可以一部分一部分地跑
 ```
 
-- `extras` 和 `relations` 的结论预计不会因为换成 GPU 而改变：92 次在两种机器上都跑过的训练（同一任务、同一种子），误差平均只差 0.23 %（MSE）和 0.09 %（MAE），最多 1.7 % 和 0.5 %。`lookback` 是全新的实验，没有结果可以参考。窗口越长，T-Mamba 在 CPU 上的闭式辨识越久：ECL、720 步在 CPU 上实测（2 个线程，机器上还有别的任务）18 分钟、2.8 GB 内存。
+- `extras` 和 `relations` 的结论预计不会因为换成 GPU 而改变：92 次在两种机器上都跑过的训练（同一任务、同一种子），误差平均只差 0.23 %（MSE）和 0.09 %（MAE），最多 1.7 % 和 0.5 %。`lookback` 是全新的实验，没有结果可以参考。窗口越长，T-Mamba 在 CPU 上的闭式辨识越久：ECL、720 步在 CPU 上实测（2 个线程，机器上还有别的任务）18 分钟、2.8 GB 内存。默认同时训练 4 个任务，内存不够时用 `JOBS=2`。
 - 可选：消融（PEMS08 的一组除外）和自己训练的基线目前都只有 1 个种子。多跑几个种子用 `scripts/benchmark.py` 的 `--seeds` 和 `scripts/baselines.py` 的 `--seed`。
 - 这几部分的命令只在模拟的 GPU 上走过一遍（每个模型只训练几步），没有在真的 GPU 上跑过，所以请先运行 `check`。最占显存的是 720 步窗口的 ECL：按中间结果的大小估计，16 个窗口训练一步，TimeMixer 要 10 GB 左右，PatchTST 要 20 GB 以上，24 GB 的显卡放不下时会自动拆开。这两个任务在模拟时也没有走完，因为那台机器的内存不够。
 - 跑完之后，把 `results/gpu/` 里的文件按原来的名字放进这里的 `results/` 和论文仓库的 `results/`（不用带 `weights/`）。一次运行有了 GPU 结果，论文的脚本就不再用 `results/cpu/` 里的那一次；回看长度的图也由它画出来。
