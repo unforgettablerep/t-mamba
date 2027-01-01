@@ -41,6 +41,11 @@ def spread(v):
     return math.sqrt(sum((a - mean(v)) ** 2 for a in v) / (len(v) - 1)) if len(v) > 1 else 0.0
 
 
+def three(*errors):
+    """with three decimals; a half goes up: the records have four, and the representation of a mean like 0.3675 must not decide"""
+    return " / ".join(f"{e + 1e-9:.3f}" for e in errors)
+
+
 def load(paths):
     """{model: {(data, horizon): {seed: result}}}, windows of 96 steps"""
     out = collections.OrderedDict()
@@ -73,7 +78,7 @@ def variants(runs, own, name, only, horizon, chosen=()):
     """errors of the full model and their change when only one stream is used or a part is removed; variants that were not run on all of the
     data sets are not shown, but named below the table"""
     alone = {f"{part} only": {key: {seed: dict(r, **r[part]) for seed, r in cell.items()} for key, cell in own.items()} for part in ("carried", "reset")}
-    keys = sorted((key for key in own if (not only or key[0] in only) and (horizon is None or key[1] == HORIZONS[key[0]][horizon])
+    keys = sorted((key for key in own if (not only or key[0] in only) and (horizon is None or key[1] == HORIZONS[key[0]][:horizon + 1][-1])
                    and any(key in cells for model, cells in runs.items() if model != name and (not chosen or model in chosen))),
                   key=lambda key: (list(HORIZONS).index(key[0]), key[1]))
     table, missing = [["", *(f"{data}-{h}" for data, h in keys), "mean"]], []
@@ -86,7 +91,7 @@ def variants(runs, own, name, only, horizon, chosen=()):
         a, b = ([[mean([c[key][s][k] for s in some]) for k in ("mse", "mae")] for key, some in zip(keys, seeds)] for c in (cells, own))
         change = [[u / v for u, v in zip(*pair)] for pair in zip(a, b)]
         change.append([math.exp(mean([math.log(v) for v in c])) for c in zip(*change)])                 # geometric mean
-        table.append([model] + (["{:.3f} / {:.3f}".format(*v) for v in a] + [""] if model == name else
+        table.append([model] + ([three(*v) for v in a] + [""] if model == name else
                                 ["{:+.1f} % / {:+.1f} %".format(*(100 * (v - 1) for v in c)) for c in change]))
     if len(table) < len(keys):                                           # more data sets than variants: one row per data set
         table = list(zip(*table))
@@ -108,7 +113,7 @@ def rolling(paths):
     keys = sorted((key for key in cells if len(cells[key]) == len(names)), key=lambda k: (list(HORIZONS).index(k[0]), k))
     print("| data | H | fold | " + " | ".join(names) + " |\n|" + "---|" * (len(names) + 3))
     for key in keys:
-        print("| " + " | ".join([*map(str, key), *("{mse:.3f} / {mae:.3f}".format(**r) + " ({mse:.3f} / {mae:.3f})".format(**r["val"])
+        print("| " + " | ".join([*map(str, key), *("{} ({})".format(*(three(part["mse"], part["mae"]) for part in (r, r["val"])))
                                                    for r in (cells[key][name] for name in names))]) + " |")
     for data in list(collections.OrderedDict.fromkeys(key[0] for key in keys)):
         change = [["{:+.1f} %".format(100 * (math.exp(mean([math.log(part(cells[key][name])[k] / part(cells[key][names[0]])[k]) for key in keys if key[0] == data])) - 1))
@@ -148,7 +153,7 @@ def robustness(paths):
         for model, cells in models.items():
             errors = {key: [mean([mean([r[k] for r in some]) for some in by.values()]) for k in ("mse", "mae")] for key, by in cells.items()}
             clean = errors["clean", 0.0]
-            print(f"| {model} | {len(cells['clean', 0.0])} | {clean[0]:.3f} / {clean[1]:.3f} | "
+            print(f"| {model} | {len(cells['clean', 0.0])} | {three(*clean)} | "
                   + " | ".join("{:+.1f} % / {:+.1f} %".format(*(100 * (a / b - 1) for a, b in zip(errors[key], clean))) for key in levels) + " |")
 
 
@@ -159,7 +164,7 @@ def lookback(paths):
         if len(lengths) > 1:
             print(f"\n{data}, {horizon} steps ahead\n\n| model | " + " | ".join(f"{n} steps" for n in lengths) + " |\n" + "|---" * (len(lengths) + 1) + "|")
             for model, cells in models.items():
-                print(f"| {model} | " + " | ".join("{:.3f} / {:.3f}".format(*(mean([r[k] for r in cells[n]]) for k in ("mse", "mae"))) if n in cells else "" for n in lengths) + " |")
+                print(f"| {model} | " + " | ".join(three(*(mean([r[k] for r in cells[n]]) for k in ("mse", "mae"))) if n in cells else "" for n in lengths) + " |")
 
 
 def relations(paths):
@@ -174,7 +179,7 @@ def relations(paths):
     print("| MSE | fixed delays | drifting delays | air pressure, 24 h | 48 h | 96 h |\n" + "|---" * 6 + "|")
     for name, cells in rows.items():
         values = [list(cells.get(c, {}).values()) for c in columns]
-        print(f"| {name} | " + " | ".join(f"{mean(v):.3f}" + (f" ± {spread(v):.3f}" if len(v) > 1 else "") if v else "" for v in values) + " |")
+        print(f"| {name} | " + " | ".join(three(mean(v)) + (f" ± {spread(v):.3f}" if len(v) > 1 else "") if v else "" for v in values) + " |")
 
 
 def main():
@@ -205,9 +210,9 @@ def main():
         print("| data | H | MSE | MAE | carried alone | reset alone | belief | closed form | seeds |\n|---|---|---|---|---|---|---|---|---|")
         for (name, h), seeds in sorted(own.items(), key=lambda c: (list(HORIZONS).index(c[0][0]), c[0][1])):
             group = list(seeds.values())
-            cell = [f"{mean(v):.3f}" + (f" ± {spread(v):.3f}" if len(v) > 1 else "") for v in ([r[k] for r in group] for k in ("mse", "mae"))]
-            cell += [" / ".join(f"{mean([r[part][k] for r in group]):.3f}" for k in ("mse", "mae")) for part in ("carried", "reset")]
-            cell += [f"{100 * mean([r['belief'] for r in group]):.0f} %", " / ".join(f"{mean([r['start'][k] for r in group]):.3f}" for k in ("mse", "mae"))]
+            cell = [three(mean(v)) + (f" ± {spread(v):.3f}" if len(v) > 1 else "") for v in ([r[k] for r in group] for k in ("mse", "mae"))]
+            cell += [three(*(mean([r[part][k] for r in group]) for k in ("mse", "mae"))) for part in ("carried", "reset")]
+            cell += [f"{100 * mean([r['belief'] for r in group]):.0f} %", three(*(mean([r["start"][k] for r in group]) for k in ("mse", "mae")))]
             print(f"| {name} | {h} | " + " | ".join(cell) + f" | {len(group)} |")
     elif args.variants:
         variants(runs, own, args.model, args.data, args.horizon, args.only)
@@ -219,8 +224,8 @@ def main():
             for k, v in PUBLISHED.items():
                 if mine and v[i]:
                     ratio[k].append([math.log(a / b) for a, b in zip(mine, v[i])])
-            print(f"| {name} | " + ("{:.3f} / {:.3f}".format(*mine) if mine else "") + " | "
-                  + " | ".join("{:.3f} / {:.3f}".format(*v[i]) if v[i] else "" for v in PUBLISHED.values()) + " |")
+            print(f"| {name} | " + (three(*mine) if mine else "") + " | "
+                  + " | ".join(three(*v[i]) if v[i] else "" for v in PUBLISHED.values()) + " |")
         if any(ratio.values()):
             print(f"| {args.model} against it | | " + " | ".join(
                 "{:+.1f} % / {:+.1f} %".format(*(100 * (math.exp(mean(c)) - 1) for c in zip(*r))) for r in ratio.values()) + " |")
