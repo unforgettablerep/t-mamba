@@ -12,7 +12,7 @@
 | `cpu/noaa.jsonl`、`air_pressure.json` | 气压：T-Mamba 的变体、OLinear，以及谁领先谁 | `scripts/benchmark.py --data NOAA …`、`scripts/baselines.py OLinear --data NOAA …`、`examples/air_pressure.py --seeds 0 1 2 --out …` |
 | `cpu/placement.jsonl`、`relations.jsonl` | 滞后信息加在 S-Mamba 的不同位置；LIFT 和向量自回归 | `python scripts/relations.py host …`、`LightMTS`、`VAR` |
 | `cpu/baselines.jsonl` | 基线 CMamba 的测试误差：ETTm1、ETTm2 四个长度，Weather 和 Exchange 的 96 步。ECL 还没有训练过 | `python scripts/baselines.py CMamba --data ETTm1 --pred_len 96 --cmamba ../CMamba …` |
-| `cpu/cmamba_check.jsonl` | 核对 CMamba 的接入：同一个任务、同一个种子，用本仓库的脚本和用 CMamba 官方的训练脚本各跑一次 | `python scripts/baselines.py CMamba --data ETTm1 --pred_len 96 --seed 2021 …` |
+| `cpu/cmamba_check.jsonl` | 核对 CMamba 的接入：同一个任务、同一个种子，用本仓库的脚本和用 CMamba 官方的训练脚本各跑一次；另有本仓库脚本的种子 2020 | `python scripts/baselines.py CMamba --data ETTm1 --pred_len 96 --seed 2021 …` |
 | `cpu/robustness.jsonl`、`robustness_variates.jsonl` | CMamba 在受干扰的测试窗口上的误差；Weather 每个变量各自的误差 | `python scripts/robustness.py CMamba …`，后者加 `--each` |
 | `cpu/cases/*.json` | ETTm2、ETTm1、Exchange 的个例，五个模型都用在 CPU 上训练的权重。没有 ECL：其余基线以前在那里只用 CPU 训练了 4 轮，不能和 GPU 上训练完的放在一起比 | `python scripts/case_study.py …` |
 | `cpu/repeated.jsonl` | 在同一台 CPU 机器上重跑的 32 个任务，看结果能否重复 | `python scripts/benchmark.py …` |
@@ -312,7 +312,7 @@ ETTh2 和 ETTm2 前两段的误差很大，是因为有一个变量在最早几�
 
 - **设置**：OLinear 和 CMamba 用官方脚本里每个数据集各自的设置。CMamba 的脚本没有 Exchange，用它的四套 ETT 设置里在 Exchange 上验证误差最低的一套（ETTh1 的）。其余每个模型一套设置，没有调参。都写在 `scripts/baselines.py` 的 `recipe` 里。
 - **GPU 和 CPU**：CMamba 是后来加入的，目前只在 CPU 上训练过（记录在 `cpu/`），其余都在同一块 GPU 上。误差可以放在一起比（换机器的影响见本页开头），耗时和显存不行，所以 CMamba 的这两项要等 GPU。
-- **CMamba 的接入核对过**：ETTm1、96 步、种子 2021，官方训练脚本得到 MSE 0.310、MAE 0.340，本仓库的脚本得到 0.310、0.338，论文公布的是 0.308、0.338。基线统一用种子 0，CMamba 在这个任务上用种子 0 恰好偏高（0.319、0.346）。
+- **CMamba 的接入核对过**：ETTm1、96 步、种子 2021，官方训练脚本得到 MSE 0.310、MAE 0.340，本仓库的脚本得到 0.310、0.338（种子 2020 是 0.307、0.336），论文公布的是 0.308、0.338。基线统一用事先定好的种子 0，CMamba 在这个任务上用种子 0 恰好偏高（0.319、0.346），没有因此换种子。
 - **DLinear** 以前也在这组基线里，现在不再参加比较，它的记录还在 `*.jsonl` 里：`DLinear` 是多加了一步窗口归一化的版本，`DLinear-raw` 是官方原版。
 - 96 步上，T-Mamba 在 ETTm1、ETTm2、Weather 的 MSE 比这些基线都低。ECL 上 OLinear（0.1306）和它（0.1309）持平；Exchange 上 PatchTST（0.080）比它（0.081）低，不在这组里的原版 DLinear（0.077）也比它低。
 - 和论文公布的误差比：ETTm1、ETTm2 四个长度的平均相差 −1.2 % 到 +2.4 %；96 步的 Weather 和 Exchange 上相差 −9.2 % 到 +6.1 %，平均 +0.7 %；ECL 上 +1.0 % 到 +2.9 %。公布值抄自 S-Mamba 论文（arXiv 2403.11144，表 3 和表 4，含 iTransformer、PatchTST）、CMamba 论文（arXiv 2406.05316，表 11）、OLinear 论文（arXiv 2505.08550）和 MillGNN 论文（arXiv 2509.03852，表 2，TimeMixer）。
