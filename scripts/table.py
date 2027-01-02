@@ -20,12 +20,17 @@ import statistics
 NAMES = ("ETTh1", "ETTh2", "ETTm1", "ETTm2", "Weather", "Exchange", "ECL", "Traffic", "Solar", "PEMS03", "PEMS04", "PEMS07", "PEMS08")
 HORIZONS = {name: (12, 24, 48, 96) if name.startswith("PEMS") else (24, 48, 96) if name == "NOAA" else (96, 192, 336, 720)
             for name in (*NAMES, "NOAA")}
+LEFT_OUT = ("DLinear", "DLinear-raw")    # their runs are in the files, but they are no longer part of the comparison
 # Published averages (MSE, MAE) with a look-back of 96 steps, copied from the papers and not rerun.
 PUBLISHED = {
-    "vLinear (2026)": ((.416, .420), (.358, .385), (.369, .378), (.268, .310), (.233, .256), None, (.153, .245), (.440, .252),
-                       (.209, .226), None, None, None, (.111, .195)),    # arXiv 2601.13768, from secondary sources: check them against the paper
+    "vLinear (2026)": ((.416, .420), (.358, .385), (.369, .378), (.268, .310), (.233, .256), (.341, .391), (.153, .245), (.440, .252),
+                       (.209, .226), (.093, .197), (.090, .190), (.076, .164), (.111, .195)),                            # arXiv 2601.13768, Tables 27 and 28
     "OLinear": ((.424, .424), (.367, .388), (.374, .377), (.270, .313), (.237, .260), (.355, .399), (.159, .248), (.451, .247),
                 (.215, .217), (.095, .199), (.091, .190), (.077, .164), (.113, .194)),                                   # arXiv 2505.08550, Tables 1 and 15
+    "DeMa (2026)": ((.423, .419), (.370, .396), (.367, .389), (.270, .318), (.221, .262), (.342, .387), (.165, .236), (.372, .241),
+                    (.231, .258), None, None, None, None),                                                               # arXiv 2601.05527, Table 2; on PEMS it has other horizons
+    "CMamba": ((.433, .425), (.368, .391), (.376, .379), (.273, .316), (.237, .259), (.359, .405), (.169, .258), (.444, .265),
+               (.245, .276), None, None, None, None),                                                                    # arXiv 2406.05316, Table 11; Exchange and Solar as reported by DeMa
     "TimeMixer++": ((.419, .432), (.339, .380), (.369, .378), (.269, .320), (.226, .262), (.357, .409), (.165, .253), (.416, .264),
                     (.203, .258), (.165, .263), (.136, .251), (.152, .258), (.200, .279)),                               # as reported in arXiv 2505.08550
     "S-Mamba": ((.455, .450), (.381, .405), (.398, .405), (.288, .332), (.251, .276), (.367, .408), (.170, .265), (.414, .276),
@@ -52,7 +57,7 @@ def load(paths):
     for path in paths:
         with open(path) as f:
             for r in map(json.loads, f):
-                if r["seq_len"] == 96:
+                if r["seq_len"] == 96 and r["model"] not in LEFT_OUT:
                     out.setdefault(r["model"], collections.OrderedDict()).setdefault((r["data"], r["pred_len"]), {})[r["seed"]] = r
     return out
 
@@ -126,7 +131,7 @@ def groups(paths, *keys):
     out = collections.OrderedDict()
     for path in paths:
         with open(path) as f:
-            for r in map(json.loads, f):
+            for r in (r for r in map(json.loads, f) if r["model"] not in LEFT_OUT):
                 node, names = out, [tuple(r.get(k) for k in key) if isinstance(key, tuple) else r[key] for key in keys]
                 for name in names[:-1]:
                     node = node.setdefault(name, collections.OrderedDict())

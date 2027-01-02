@@ -6,33 +6,38 @@ T-Mamba（time-lag Mamba，时间滞后 Mamba）是一个多变量时序预测�
 
 *T-Mamba is a multivariate time series forecaster built on the state-space recursion of Mamba-3. Lead–lag relations are written into the states at the forecast origin. Two streams, one that carries its state over from the training part and one that resets it at the start of the window, are averaged with a weight for every variate. One architecture, one set of hyperparameters and one training command are used for every data set.*
 
-> **状态**：13 个公开数据集 × 4 个预测长度，再加上机场气压的 3 个长度，每个任务 3 个种子，全部用同一套配置在一块 GPU（NVIDIA L4）上跑完。与 2026 年的 vLinear 相比（9 个数据集），MSE 平均 +1.5 %，MAE −0.3 %；与 OLinear 相比（13 个数据集），MSE −1.7 %，MAE −0.8 %（负数表示 T-Mamba 的误差更低）。还有几项实验目前只有 CPU 上的结果，回看长度的实验还没有做，见[还缺的 GPU 实验](#还缺的-gpu-实验)。
+> **状态**：13 个公开数据集 × 4 个预测长度，再加上机场气压的 3 个长度，每个任务 3 个种子，全部用同一套配置在一块 GPU（NVIDIA L4）上跑完。和公布的结果相比，MSE / MAE 的平均变化（负数表示 T-Mamba 的误差更低）：基于 Mamba 的 S-Mamba −10.4 % / −9.8 %、CMamba −3.3 % / −3.9 %、2026 年的 DeMa +1.4 % / −1.2 %；线性的 OLinear −1.7 % / −0.8 %、2026 年的 vLinear +0.4 % / −0.7 %。还有几项实验目前只有 CPU 上的结果，回看长度的实验还没有做，见[还缺的 GPU 实验](#还缺的-gpu-实验)。
+
 
 ## 结果
 
 回看窗口 96 步，四个预测长度的平均（PEMS 是 12 / 24 / 48 / 96，其余是 96 / 192 / 336 / 720），3 个种子的平均，测试集 MSE / MAE：
 
-| MSE / MAE | T-Mamba | vLinear (2026) | OLinear | TimeMixer++ | S-Mamba |
-|---|---|---|---|---|---|
-| ETTh1 | 0.428 / 0.418 | 0.416 / 0.420 | 0.424 / 0.424 | 0.419 / 0.432 | 0.455 / 0.450 |
-| ETTh2 | 0.375 / 0.394 | 0.358 / 0.385 | 0.367 / 0.388 | 0.339 / 0.380 | 0.381 / 0.405 |
-| ETTm1 | 0.368 / 0.374 | 0.369 / 0.378 | 0.374 / 0.377 | 0.369 / 0.378 | 0.398 / 0.405 |
-| ETTm2 | 0.271 / 0.313 | 0.268 / 0.310 | 0.270 / 0.313 | 0.269 / 0.320 | 0.288 / 0.332 |
-| Weather | 0.229 / 0.258 | 0.233 / 0.256 | 0.237 / 0.260 | 0.226 / 0.262 | 0.251 / 0.276 |
-| Exchange | 0.339 / 0.389 |  | 0.355 / 0.399 | 0.357 / 0.409 | 0.367 / 0.408 |
-| ECL | 0.161 / 0.250 | 0.153 / 0.245 | 0.159 / 0.248 | 0.165 / 0.253 | 0.170 / 0.265 |
-| Traffic | 0.445 / 0.262 | 0.440 / 0.252 | 0.451 / 0.247 | 0.416 / 0.264 | 0.414 / 0.276 |
-| Solar | 0.213 / 0.217 | 0.209 / 0.226 | 0.215 / 0.217 | 0.203 / 0.258 | 0.240 / 0.273 |
-| PEMS03 | 0.101 / 0.202 |  | 0.095 / 0.199 | 0.165 / 0.263 | 0.122 / 0.228 |
-| PEMS04 | 0.081 / 0.179 |  | 0.091 / 0.190 | 0.136 / 0.251 | 0.103 / 0.211 |
-| PEMS07 | 0.072 / 0.161 |  | 0.077 / 0.164 | 0.152 / 0.258 | 0.089 / 0.188 |
-| PEMS08 | 0.110 / 0.182 | 0.111 / 0.195 | 0.113 / 0.194 | 0.200 / 0.279 | 0.148 / 0.224 |
-| T-Mamba against it | | +1.5 % / -0.3 % | -1.7 % / -0.8 % | -15.4 % / -12.9 % | -10.4 % / -9.8 % |
+| MSE / MAE | T-Mamba | vLinear (2026) | OLinear | DeMa (2026) | CMamba | TimeMixer++ | S-Mamba |
+|---|---|---|---|---|---|---|---|
+| ETTh1 | 0.428 / 0.418 | 0.416 / 0.420 | 0.424 / 0.424 | 0.423 / 0.419 | 0.433 / 0.425 | 0.419 / 0.432 | 0.455 / 0.450 |
+| ETTh2 | 0.375 / 0.394 | 0.358 / 0.385 | 0.367 / 0.388 | 0.370 / 0.396 | 0.368 / 0.391 | 0.339 / 0.380 | 0.381 / 0.405 |
+| ETTm1 | 0.368 / 0.374 | 0.369 / 0.378 | 0.374 / 0.377 | 0.367 / 0.389 | 0.376 / 0.379 | 0.369 / 0.378 | 0.398 / 0.405 |
+| ETTm2 | 0.271 / 0.313 | 0.268 / 0.310 | 0.270 / 0.313 | 0.270 / 0.318 | 0.273 / 0.316 | 0.269 / 0.320 | 0.288 / 0.332 |
+| Weather | 0.229 / 0.258 | 0.233 / 0.256 | 0.237 / 0.260 | 0.221 / 0.262 | 0.237 / 0.259 | 0.226 / 0.262 | 0.251 / 0.276 |
+| Exchange | 0.339 / 0.389 | 0.341 / 0.391 | 0.355 / 0.399 | 0.342 / 0.387 | 0.359 / 0.405 | 0.357 / 0.409 | 0.367 / 0.408 |
+| ECL | 0.161 / 0.250 | 0.153 / 0.245 | 0.159 / 0.248 | 0.165 / 0.236 | 0.169 / 0.258 | 0.165 / 0.253 | 0.170 / 0.265 |
+| Traffic | 0.445 / 0.262 | 0.440 / 0.252 | 0.451 / 0.247 | 0.372 / 0.241 | 0.444 / 0.265 | 0.416 / 0.264 | 0.414 / 0.276 |
+| Solar | 0.213 / 0.217 | 0.209 / 0.226 | 0.215 / 0.217 | 0.231 / 0.258 | 0.245 / 0.276 | 0.203 / 0.258 | 0.240 / 0.273 |
+| PEMS03 | 0.101 / 0.202 | 0.093 / 0.197 | 0.095 / 0.199 |  |  | 0.165 / 0.263 | 0.122 / 0.228 |
+| PEMS04 | 0.081 / 0.179 | 0.090 / 0.190 | 0.091 / 0.190 |  |  | 0.136 / 0.251 | 0.103 / 0.211 |
+| PEMS07 | 0.072 / 0.161 | 0.076 / 0.164 | 0.077 / 0.164 |  |  | 0.152 / 0.258 | 0.089 / 0.188 |
+| PEMS08 | 0.110 / 0.182 | 0.111 / 0.195 | 0.113 / 0.194 |  |  | 0.200 / 0.279 | 0.148 / 0.224 |
+| T-Mamba against it | | +0.4 % / -0.7 % | -1.7 % / -0.8 % | +1.4 % / -1.2 % | -3.3 % / -3.9 % | -15.4 % / -12.9 % | -10.4 % / -9.8 % |
 
-- 和 **vLinear**（2026，查到 9 个数据集的数字）比：MSE 的几何平均 +1.5 %，MAE −0.3 %；MSE 在 3 个数据集上更低，MAE 在 4 个上更低。MSE 最好的是 Weather（−1.9 %）、PEMS08（−1.0 %）、ETTm1（−0.4 %），落后最多的是 ECL（+5.2 %）、ETTh2（+4.7 %）、ETTh1（+3.0 %）。
-- 和 **OLinear** 比（13 个数据集）：MSE 的几何平均 −1.7 %，MAE −0.8 %；MSE 在 8 个数据集上更低，MAE 在 7 个上更低、2 个上持平。MSE 最好的是 PEMS04（−11.4 %）、PEMS07（−6.3 %）、Exchange（−4.5 %），落后最多的是 PEMS03（+6.6 %）、ETTh2（+2.2 %）、ECL（+1.3 %）。以数据集为样本做符号秩检验，两者没有显著差别（MSE p = 0.17，MAE p = 0.31）。
-- 和 **S-Mamba** 比：MSE −10.4 %，MAE −9.8 %，MSE 在 12 个数据集上更低（例外是 Traffic），MAE 在全部 13 个上更低。
-- 其他模型的数字抄自论文，没有重跑。它们可以为每个数据集单独选参数，例如 OLinear 的官方脚本里学习率从 1e-4 到 1e-3、层数从 1 到 3、轮数从 1 到 50；T-Mamba 只有一套配置。vLinear 的数字来自二手来源，引用前请对照原文（[arXiv 2601.13768](https://arxiv.org/abs/2601.13768)）；PEMS03 和 PEMS07 的公布值也还没有对照过原文。OLinear 见 [arXiv 2505.08550](https://arxiv.org/abs/2505.08550)，S-Mamba 见 [arXiv 2403.11144](https://arxiv.org/abs/2403.11144)。
+- 和**基于 Mamba 的模型**比：
+  - **DeMa**（2026，同样利用变量之间的时延；9 个数据集，PEMS 它只报了 12 / 24 / 48 步，没法比）：MSE 的几何平均 +1.4 %，MAE −1.2 %；MSE 在 3 个数据集上更低，MAE 在 6 个上更低。MSE 最好的是 Solar（−7.9 %），落后最多的是 Traffic（+19.6 %）、Weather（+3.4 %）。以数据集为样本做符号秩检验，两者没有显著差别（MSE p = 0.57，MAE p = 0.65）。
+  - **CMamba**（9 个数据集）：MSE −3.3 %，MAE −3.9 %；MSE 在 7 个数据集上更低，MAE 在 8 个上更低，例外是 ETTh2 和 Traffic 的 MSE、ETTh2 的 MAE（p = 0.04 和 0.01）。
+  - **S-Mamba**（13 个数据集）：MSE −10.4 %，MAE −9.8 %；MSE 在 12 个数据集上更低（例外是 Traffic），MAE 在全部 13 个上更低。
+- 和**线性模型**比（都是 13 个数据集）：
+  - **vLinear**（2026）：MSE 的几何平均 +0.4 %，MAE −0.7 %；MSE 在 6 个数据集上更低，MAE 在 7 个上更低。MSE 最好的是 PEMS04（−10.4 %）、PEMS07（−5.1 %）、Weather（−1.9 %），落后最多的是 PEMS03（+8.9 %）、ECL（+5.2 %）、ETTh2（+4.7 %）。没有显著差别（p = 0.59 和 0.79）。
+  - **OLinear**：MSE −1.7 %，MAE −0.8 %；MSE 在 8 个数据集上更低，MAE 在 7 个上更低、2 个上持平。MSE 最好的是 PEMS04（−11.4 %）、PEMS07（−6.3 %）、Exchange（−4.5 %），落后最多的是 PEMS03（+6.6 %）、ETTh2（+2.2 %）、ECL（+1.3 %）。没有显著差别（p = 0.17 和 0.31）。
+- 其他模型的数字抄自论文，没有重跑，每个数都和原文的表对照过：vLinear 是 [arXiv 2601.13768](https://arxiv.org/abs/2601.13768) 的表 4、27、28，OLinear 和 TimeMixer++ 是 [arXiv 2505.08550](https://arxiv.org/abs/2505.08550)（第 2 版）的表 15，DeMa 是 [arXiv 2601.05527](https://arxiv.org/abs/2601.05527) 的表 2，CMamba 是 [arXiv 2406.05316](https://arxiv.org/abs/2406.05316)（第 3 版）的表 11（它自己没有 Exchange 和 Solar，这两个取自 DeMa 的表 2），S-Mamba 是 [arXiv 2403.11144](https://arxiv.org/abs/2403.11144) 的表 2–4。它们可以为每个数据集单独选参数，例如 OLinear 的官方脚本里学习率从 1e-4 到 1e-3、层数从 1 到 3、轮数从 1 到 50；T-Mamba 只有一套配置。
 - 每个预测长度的误差、两条流各自的误差、多个种子的标准差和消融，见 [`results/README.md`](results/README.md)。
 
 ## 时间滞后加在哪里
@@ -158,7 +163,9 @@ T-Mamba（time-lag Mamba，时间滞后 Mamba）是一个多变量时序预测�
 
 ## 效率、鲁棒性、敏感性和个例
 
-这几项要和训练好的基线比较，所以在同一块 GPU（NVIDIA L4，24 GB）上训练了六个基线。模型代码来自公开仓库，只有 DLinear 多了一步窗口归一化（其他基线自带这一步，加上后它在 ETTm2 上的 MSE 低 16 %）；OLinear 用官方脚本里每个数据集各自的设置，其余每个模型一套设置，没有调参；1 个种子。完整的表见 [`results/README.md`](results/README.md)，解释见论文附录 E。
+这几项要和训练好的基线比较，所以另外训练了六个基线：OLinear（线性），S-Mamba 和 CMamba（基于 Mamba：前者沿变量扫描，后者在每个变量内部沿时间片扫描），iTransformer、TimeMixer、PatchTST。模型代码来自公开仓库；OLinear 和 CMamba 用官方脚本里每个数据集各自的设置（CMamba 没有给 Exchange 设置，用它的四套 ETT 设置里验证误差最低的一套，即 ETTh1 的），其余每个模型一套设置，没有调参；1 个种子。五个在 GPU（NVIDIA L4，24 GB）上训练，**CMamba 是后来加入的，目前只在 CPU 上训练过**，所以它的误差来自 CPU，耗时和显存要等 GPU（[还缺的 GPU 实验](#还缺的-gpu-实验)的第一项）。完整的表见 [`results/README.md`](results/README.md)，解释见论文附录 E。
+
+以前这里还有一个线性基线 DLinear。它不再参加比较，脚本也不再运行它；它的记录仍在 `results/` 里，没有删掉。
 
 **效率**：96 步预测 96 步，一步和一次预测都是 16 个窗口；每个数是 100 步、三遍测量的中位数，三遍之间最多差 6 %。
 
@@ -167,16 +174,16 @@ T-Mamba（time-lag Mamba，时间滞后 Mamba）是一个多变量时序预测�
 | T-Mamba | 250k / 1.69M | 47 / 54 / 62 | 12.5 / 16.5 | 29 / 427 | 2.4 / 3.1 |
 | OLinear | 4.52M / 5.94M | 8.1 / 7.5 / 29 | 2.2 / 9.2 | 103 / 508 | 1.7 / 8.2 |
 | S-Mamba | 1.41M / 2.23M | 12.1 / 12.1 / 24 | 4.1 / 6.9 | 53 / 498 | 1.3 / 4.6 |
+| CMamba | 464k / 1.06M | 待 GPU | 待 GPU | 待 GPU | 待 GPU |
 | iTransformer | 1.10M / 1.63M | 7.8 / 8.0 / 27 | 2.3 / 7.6 | 45 / 648 | 0.8 / 5.1 |
 | TimeMixer | 75k / 78k | 25 / 25 / 68 | 7.4 / 25 | 53 / 1558 | 1.8 / 13 |
 | PatchTST | 416k / 549k | 7.9 / 7.9 / 128 | 2.3 / 35 | 46 / 1738 | 0.8 / 24 |
-| DLinear | 19k / 19k | 1.8 / 1.8 / 1.9 | 0.6 / 0.6 | 17 / 35 | 0.2 / 0.4 |
 
-- **单步速度不是它的长处**。变量少时 T-Mamba 最慢：ETTm1 上训练一步 47 ms，其他非线性模型 8–25 ms。可能的原因是它由两条流、许多小运算组成，Mamba-3 层也没有编译好的 CUDA 核。这个时间几乎不随变量数增长：Traffic 上取 10 到 400 个传感器都是 62–63 ms，862 个时 110 ms，这时 iTransformer、TimeMixer、PatchTST 比它慢，S-Mamba 和 OLinear 比它快。ECL（321 个变量）上只有 TimeMixer 和 PatchTST 比它慢。
-- **训练显存在非线性模型里最少**，三个数据集都是如此；参数比 OLinear 和 S-Mamba 少。
-- **更新步数少**：T-Mamba 固定最多 3000 步，基线要把数据过几遍直到早停，ECL 上是 11380–17070 步。按每步 16 个窗口折算，ECL 上整个训练 T-Mamba 最短，ETTm1 上最长。另外还要做一次闭式辨识，在 CPU 上算，28–103 秒，占 1.2–2.1 GB 内存。
+- **单步速度不是它的长处**。变量少时 T-Mamba 比测过的基线都慢：ETTm1 上训练一步 47 ms，其他模型 8–25 ms。可能的原因是它由两条流、许多小运算组成，Mamba-3 层也没有编译好的 CUDA 核。这个时间几乎不随变量数增长：Traffic 上取 10 到 400 个传感器都是 62–63 ms，862 个时 110 ms，这时 iTransformer、TimeMixer、PatchTST 比它慢，S-Mamba 和 OLinear 比它快。ECL（321 个变量）上只有 TimeMixer 和 PatchTST 比它慢。
+- **训练显存比测过的基线都少**，三个数据集都是如此；参数比 OLinear 和 S-Mamba 少。
+- **更新步数少**：T-Mamba 固定最多 3000 步，基线要把数据过几遍直到早停，在 ECL 上是 11380–17070 步（CMamba 还没有在 ECL 上训练过，在 ETTm1 上它 2148 步就早停了）。按每步 16 个窗口折算，和测过的基线比，ECL 上整个训练 T-Mamba 最短，ETTm1 上最长。另外还要做一次闭式辨识，在 CPU 上算，28–103 秒，占 1.2–2.1 GB 内存。
 
-以前在 4 核 CPU 上测得的结论（ECL 上它是最快的非线性模型）在 GPU 上不成立。
+以前在 4 核 CPU 上测得的结论（ECL 上它最快）在 GPU 上不成立。
 
 **鲁棒性**：模型在干净数据上训练，测试时干扰窗口。噪声的单位是训练段的标准差；缺失的值用最后一个已知的值代替；尖峰是 ±5 个标准差。T-Mamba 是 3 个种子的平均。
 
@@ -185,12 +192,12 @@ T-Mamba（time-lag Mamba，时间滞后 Mamba）是一个多变量时序预测�
 | T-Mamba | +7.7 % | +1.9 % | +36 % | +199 % | +1.8 % | +924 % |
 | OLinear | +14 % | +2.5 % | +79 % | +474 % | +2.1 % | +1247 % |
 | S-Mamba | +22 % | +1.6 % | +143 % | +19 % | +2.7 % | +70 % |
+| CMamba（CPU） | +15 % | +2.8 % | +89 % | +116 % | +2.5 % | +269 % |
 | iTransformer | +22 % | +1.7 % | +148 % | +16 % | +2.7 % | +56 % |
 | TimeMixer | +29 % | +2.8 % | +169 % | +74 % | +2.2 % | +394 % |
 | PatchTST | +10 % | +2.7 % | +81 % | +13 % | +2.3 % | +25 % |
-| DLinear | +10 % | +2.2 % | +52 % | +9.7 % | +2.2 % | +50 % |
 
-ETTm1、ETTm2 是四个预测长度的平均，Weather 是 96 步。按这个平均，ETTm1 和 ETTm2 上几乎每种干扰、每个强度下，T-Mamba 的 MSE 和 MAE 都最低；例外是 ETTm2 的干净窗口和缺失 10 % 时，OLinear 的 MSE 低不到 0.5 %。干扰越强，T-Mamba 的领先越多。单个长度上只有 OLinear 有时更好：ETTm2 从 192 步起，干扰较弱时，最多好 1.3 %。Weather 上加强噪声或尖峰时，T-Mamba 的误差升得比 OLinear 以外的基线都多：气压这类很光滑的变量，预测会沿着最后几步的走势往前推，也就把干扰一起推了出去（噪声 0.5 时，这一个变量占升幅的 48 %）；领先–跟随关系又用到几乎相同的变量之差，例如气温和位温。
+ETTm1、ETTm2 是四个预测长度的平均，Weather 是 96 步。按这个平均，ETTm1 和 ETTm2 上几乎每种干扰、每个强度下，T-Mamba 的 MSE 和 MAE 都最低；例外是 ETTm2 的干净窗口和缺失 10 % 时，OLinear 的 MSE 低不到 0.5 %。干扰越强，T-Mamba 的领先越多。单个长度上，OLinear 有时更好：ETTm2 从 192 步起，干扰较弱时，最多好 1.3 %；CMamba 在 ETTm2 的 720 步、干净窗口和噪声 0.1 时低不到 0.2 %。Weather 上加强噪声或尖峰时，T-Mamba 的误差升得比 OLinear 以外的基线都多：气压这类很光滑的变量，预测会沿着最后几步的走势往前推，也就把干扰一起推了出去（噪声 0.5 时，这一个变量占升幅的 48 %）；领先–跟随关系又用到几乎相同的变量之差，例如气温和位温。
 
 **超参数敏感性**：每次只改一个，96 步，3 个种子，ETTh1、ETTh2、ETTm1、Weather、Exchange。
 
@@ -205,16 +212,16 @@ ETTm1、ETTm2 是四个预测长度的平均，Weather 是 96 步。按这个平
 
 默认值在全部 30 个组合（参数 × 数据集）里，MSE 和 MAE 和最好的取值都相差不到 1 %。变化最大的一次是 Weather 上学习率降到四分之一，MSE +2.2 %（步数固定，还没有训练完）。Weather 和 ETTm1 上默认值不是最好的：通道更多或层数更多，两种误差都还能低一些，最多 0.9 %。五个数据集统一只改一处的话，4 层最好（测试 MSE 平均 −0.3 %，验证误差选中的也是它）。默认值在这些实验之前就定了，没有因此改动。
 
-**个例**：窗口按不偏向任何模型的规则选取，图见论文附录 E。
+**个例**：窗口按不偏向任何模型的规则选取，图见论文附录 E。ETTm2、ETTm1、Exchange 三行的五个模型都是在 CPU 上训练的；ECL 一行是 GPU 上的旧名单，当时有 DLinear，没有 CMamba。下表是这一个变量在全部测试窗口上的误差。单个窗口的名次可以很不一样：按规则选出的窗口（误差居中的那一个）里，Exchange 上 T-Mamba 和 OLinear 并列最好，ETTm1 上 T-Mamba 第三，ECL 上只比 S-Mamba 好，ETTm2 上五个模型里最差（0.130，其他 0.006–0.066）：那天油温在夜里不降反升，T-Mamba 按日周期预测它会下降。
 
-| 全部测试窗口上这一个变量的 MSE | T-Mamba | OLinear | S-Mamba | iTransformer | DLinear | T-Mamba 误差最低的窗口 |
+| 全部测试窗口上这一个变量的 MSE | T-Mamba | OLinear | S-Mamba | CMamba | iTransformer | T-Mamba 误差最低的窗口 |
 |---|---|---|---|---|---|---|
-| ETTm2，油温 | **0.066** | 0.070 | 0.077 | 0.085 | 0.094 | 47 % |
-| ETTm1，HUFL | **0.576** | 0.589 | 0.621 | 0.624 | 0.690 | 35 % |
-| ECL，第 321 个用户 | **0.197** | 0.207 | 0.234 | 0.253 | 0.415 | 30 % |
-| Exchange，最后一列 | **0.066** | 0.068 | 0.070 | 0.067 | 0.066 | 25 % |
+| ETTm2，油温 | **0.065** | 0.069 | 0.077 | 0.073 | 0.085 | 42 % |
+| ETTm1，HUFL | **0.576** | 0.590 | 0.619 | 0.617 | 0.622 | 34 % |
+| ECL，第 321 个用户 | **0.197** | 0.207 | 0.234 | 待 GPU | 0.253 | 30 % |
+| Exchange，最后一列 | **0.066** | 0.069 | 0.070 | 0.071 | 0.068 | 29 % |
 
-Exchange 上几乎没有差距：DLinear 只差 0.6 %，不做窗口归一化的官方原版 DLinear 反而好 5.8 %。按全部变量算，Exchange 的 96 步上 PatchTST（0.080）和原版 DLinear（0.077）的 MSE 也比 T-Mamba（0.081）低；ECL 的 96 步上 OLinear（0.1306）和 T-Mamba（0.1309）持平；ETTm1、ETTm2、Weather 的 96 步上，T-Mamba 比自己训练的所有基线都低。
+按全部变量算，Exchange 的 96 步上 PatchTST（0.080）和不在这六个基线里的 DLinear（官方原版，0.077）的 MSE 都比 T-Mamba（0.081）低；ECL 的 96 步上 OLinear（0.1306）和 T-Mamba（0.1309）持平；ETTm1、ETTm2、Weather 的 96 步上，T-Mamba 比自己训练的所有基线都低。
 
 ## 使用
 
@@ -239,10 +246,10 @@ python tests/test_studies.py               # 下面几个脚本的自检
 python tests/test_relations.py             # scripts/relations.py 的自检
 ```
 
-和基线比较速度、鲁棒性和单个预测的脚本。基线的模型代码不在本仓库里，从本地的官方代码读取：`--olinear` 是 [OLinear](https://github.com/jackyue1994/OLinear) 的克隆，`--code` 是含有 `src/model/{S_Mamba,iTransformer,TimeMixer,PatchTST,DLinear}.py` 和 `src/layers` 的目录（Time-Series-Library 的结构）。
+和基线比较速度、鲁棒性和单个预测的脚本。基线的模型代码不在本仓库里，从本地的官方代码读取：`--olinear` 是 [OLinear](https://github.com/jackyue1994/OLinear) 的克隆，`--cmamba` 是 [CMamba](https://github.com/zclzcl0223/CMamba) 的克隆，`--code` 是含有 `src/model/{S_Mamba,iTransformer,TimeMixer,PatchTST}.py` 和 `src/layers` 的目录（Time-Series-Library 的结构）。
 
 ```bash
-BASE="--data_dir dataset --olinear ../OLinear --code ../baselines"
+BASE="--data_dir dataset --olinear ../OLinear --cmamba ../CMamba --code ../baselines"
 python scripts/baselines.py OLinear --data ETTm1 --pred_len 96 $BASE --out results/baselines.jsonl --save olinear.pt        # 训练一个基线
 python scripts/efficiency.py OLinear --data ETTm1 --pred_len 96 $BASE --threads 4                                           # 参数量、每步耗时、内存；机器上不要同时跑别的程序
 python scripts/robustness.py OLinear --data ETTm1 --pred_len 96 $BASE --weights olinear.pt                                  # 测试窗口加噪声、缺失或尖峰
@@ -253,7 +260,7 @@ python scripts/relations.py LightMTS --data NOAA --lift ../LIFT $BASE --out resu
 
 `--lift` 是 [LIFT](https://github.com/SJTU-DMTai/LIFT) 官方代码的克隆。训练脚本都有 `--seq_len`（窗口长度，默认 96）。窗口更长时，T-Mamba 的自由响应里随时刻变化的那一部分仍然只读最后 96 步，其余部分读整个窗口；这条规则对所有数据集相同，96 步时没有任何区别。
 
-S-Mamba 用到的 Mamba-1 层在 CPU 上没有官方的快速实现，`scripts/mamba1_cpu.cpp` 补上了这一块（和 PyTorch 算子版的输出、梯度一致，见 `tests/test_studies.py`），否则速度比较对它不公平。在 GPU 上它用官方的 `mamba_ssm`。
+S-Mamba 和 CMamba 用到的 Mamba-1 扫描在 CPU 上没有官方的快速实现，`scripts/mamba1_cpu.cpp` 补上了这一块（和 PyTorch 算子版的输出、梯度一致，见 `tests/test_studies.py`），否则速度比较对它们不公平。在 GPU 上两个模型都用官方 `mamba_ssm` 的 CUDA 核；CMamba 自己的代码是用 PyTorch 算子写的同一个扫描。
 
 ### 在 GPU 上跑全部实验
 
@@ -262,8 +269,10 @@ S-Mamba 用到的 Mamba-1 层在 CPU 上没有官方的快速实现，`scripts/m
 ```bash
 mkdir -p dataset && ln -s /你的数据目录 dataset/raw           # 数据已经在别处时建一个链接就行，子目录随意
 python -m tmamba.data --data_dir dataset --convert            # 列出找到的数据集，在 dataset/ 里另存一份读得更快的副本，不改原文件
+git clone https://github.com/jackyue1994/OLinear ../OLinear
+git clone https://github.com/zclzcl0223/CMamba ../CMamba
 git clone https://github.com/SJTU-DMTai/LIFT ../LIFT          # 只有 relations 这一部分用到
-export DATA=dataset CODE=../baselines OLINEAR=../OLinear LIFT=../LIFT      # 前三个就是上面的 --data_dir、--code、--olinear
+export DATA=dataset CODE=../baselines OLINEAR=../OLinear CMAMBA=../CMamba LIFT=../LIFT     # 前四个就是上面的 --data_dir、--code、--olinear、--cmamba
 bash scripts/gpu.sh check                                     # 先做这一步：GPU、自检、数据文件，每个模型在 GPU 上训练两步
 bash scripts/gpu.sh                                           # 全部；也可以只跑几部分，例如 bash scripts/gpu.sh benchmark efficiency tables
 ```
@@ -272,7 +281,7 @@ bash scripts/gpu.sh                                           # 全部；也可�
 - `JOBS`（默认 4）是同时训练的任务数，显存不够就调小；`THREADS`（默认 1）是每个任务的 CPU 线程数。T-Mamba 的闭式辨识始终在 CPU 上算，所以 CPU 核数也决定总时间。
 - 效率实验（`efficiency`）进行时，GPU 上不要有别的程序。
 - 基线在长窗口、多变量时可能放不进显存（例如 720 步的 PatchTST 跑 ECL）。`scripts/baselines.py` 遇到显存不足时，把一个批次拆开算梯度，再合起来更新一次：更慢，梯度不变（只有 PatchTST 的 BatchNorm 会因此按拆开后的小批次计算统计量）。
-- 只有 S-Mamba 需要官方的 `mamba_ssm`（带 CUDA 核）。没有它时 S-Mamba 的误差仍然有效，但训练慢得多、更占显存，耗时不是它真实的水平；脚本会提示，并在效率的记录里标成 `S-Mamba (PyTorch)`。在 Python 3.12、torch 2.8.0（CUDA 12.8）上这样安装：
+- 只有 S-Mamba 和 CMamba 需要官方的 `mamba_ssm`（带 CUDA 核）。没有它时它们的误差仍然有效，但训练慢得多、更占显存，耗时不是它们真实的水平；脚本会提示，并在效率的记录里标成 `S-Mamba (PyTorch)`、`CMamba (PyTorch)`。在 Python 3.12、torch 2.8.0（CUDA 12.8）上这样安装：
 
   ```bash
   conda install -c conda-forge cuda-nvcc=12.8 && conda deactivate && conda activate 环境名       # 编译器；大版本要和 torch 的 CUDA 一致
@@ -289,7 +298,11 @@ bash scripts/gpu.sh                                           # 全部；也可�
 
 | 部分 | 内容 | 训练次数 | 现在的情况 |
 |---|---|---|---|
-| `lookback` | 窗口 48 / 192 / 336 / 720 步，预测 96 步，ETTm1、Weather、ECL：T-Mamba 3 个种子，七个基线各 1 个种子（96 步的已经有了） | 36 + 84 | 从来没有跑过 |
+| `baselines` | 新加入的基线 CMamba：ETTm1、ETTm2 的四个长度，Weather、Exchange、ECL 的 96 步 | 11 | 只有 CPU 结果，在 `results/cpu/`；ECL 还没有训练过 |
+| `efficiency` | CMamba 的参数量、耗时和显存（9 行），随变量数的增长（7 行）。要和已有的记录比较，得用同一种显卡（L4） | 不训练 | 从来没有测过 |
+| `robustness` | CMamba 在 9 个任务上的鲁棒性（99 行），Weather 每个变量的误差（2 行） | 不训练 | 只有 CPU 结果，在 `results/cpu/` |
+| `cases` | 四个个例，换成现在的五个模型 | 没有权重的模型重新训练，最多 16 | ETTm2、ETTm1、Exchange 的新名单只有 CPU 结果，在 `results/cpu/cases/`；ECL 还是 `results/cases/` 里的旧名单（有 DLinear，没有 CMamba） |
+| `lookback` | 窗口 48 / 192 / 336 / 720 步，预测 96 步，ETTm1、Weather、ECL：T-Mamba 3 个种子，六个基线各 1 个种子（96 步的用上面 `baselines` 的） | 36 + 72 | 从来没有跑过 |
 | `ablation` | PEMS03、PEMS07 上去掉变量间关系、去掉选择（12 步），补齐 13 个数据集的消融表 | 4 | 从来没有跑过 |
 | `extras` | 时延已知的合成序列（40 次）、气压上的三个变体（27 次）和谁领先谁的分析（6 次）、滚动起点评估（54 次）、PEMS08 每个传感器的误差（4 次） | 131 | 只有 CPU 结果，在 `results/cpu/` |
 | `relations` | 滞后信息加在 S-Mamba 的不同位置（176 次）、LIFT（32 次）、OLinear 在气压上（18 次）；向量自回归没有训练，闭式求解 | 226 | 只有 CPU 结果，在 `results/cpu/` |
@@ -298,10 +311,11 @@ bash scripts/gpu.sh                                           # 全部；也可�
 
 ```bash
 mkdir -p results/gpu && cp -r results/*.jsonl results/cases results/gpu/
-bash scripts/gpu.sh check lookback ablation extras relations tables       # 环境变量同上；也可以一部分一部分地跑
+bash scripts/gpu.sh check                                                                 # 环境变量同上
+bash scripts/gpu.sh baselines efficiency robustness cases lookback ablation extras relations tables       # 也可以一部分一部分地跑，只是 robustness 和 cases 要在 baselines 之后
 ```
 
-- `extras` 和 `relations` 的结论预计不会因为换成 GPU 而改变：92 次在两种机器上都跑过的训练（同一任务、同一种子），误差平均只差 0.23 %（MSE）和 0.09 %（MAE），最多 1.7 % 和 0.5 %。`lookback` 是全新的实验，没有结果可以参考。窗口越长，T-Mamba 在 CPU 上的闭式辨识越久：ECL、720 步在 CPU 上实测（2 个线程，机器上还有别的任务）18 分钟、2.8 GB 内存。默认同时训练 4 个任务，内存不够时用 `JOBS=2`。
+- `baselines`、`robustness`、`extras` 和 `relations` 的结论预计不会因为换成 GPU 而改变：92 次在两种机器上都跑过的训练（同一任务、同一种子），误差平均只差 0.23 %（MSE）和 0.09 %（MAE），最多 1.7 % 和 0.5 %（都是 T-Mamba 的训练）。`lookback` 是全新的实验，没有结果可以参考。窗口越长，T-Mamba 在 CPU 上的闭式辨识越久：ECL、720 步在 CPU 上实测（2 个线程，机器上还有别的任务）18 分钟、2.8 GB 内存。默认同时训练 4 个任务，内存不够时用 `JOBS=2`。
 - 可选：消融（PEMS08 的一组除外）和自己训练的基线目前都只有 1 个种子。多跑几个种子用 `scripts/benchmark.py` 的 `--seeds` 和 `scripts/baselines.py` 的 `--seed`。
 - 这几部分的命令只在模拟的 GPU 上走过一遍（每个模型只训练几步），没有在真的 GPU 上跑过，所以请先运行 `check`。最占显存的是 720 步窗口的 ECL：按中间结果的大小估计，16 个窗口训练一步，TimeMixer 要 10 GB 左右，PatchTST 要 20 GB 以上，24 GB 的显卡放不下时会自动拆开。这两个任务在模拟时也没有走完，因为那台机器的内存不够。
 - 跑完之后，把 `results/gpu/` 里的文件按原来的名字放进这里的 `results/` 和论文仓库的 `results/`（不用带 `weights/`）。一次运行有了 GPU 结果，论文的脚本就不再用 `results/cpu/` 里的那一次；回看长度的图也由它画出来。
@@ -336,10 +350,10 @@ model.streams[0].leadlag.leader            # 每个变量的 8 个候选领先�
 
 - **时滞关系只在变量之间真的有传播时有用**。ETTh1、ETTh2、ETTm2、Exchange 的变量同涨同落或互不相关，检验没有接受任何领先变量，这部分自动为零。
 - **规模**：基准每个任务 3 个种子；消融和自己训练的基线只有 1 个种子。每个任务最多 3000 步。
-- **窗口长度**：全部结果都用 96 步的窗口，更长或更短的窗口还没有结果（[还缺的 GPU 实验](#还缺的-gpu-实验)的第一项）。
+- **窗口长度**：全部结果都用 96 步的窗口，更长或更短的窗口还没有结果（[还缺的 GPU 实验](#还缺的-gpu-实验)里的 `lookback`）。
 - **PEMS03 上比 OLinear 差**：MSE +6.6 %，是 13 个数据集里落后最多的一个。
-- **单步速度**：在 GPU 上，变量少时每一步比其他非线性模型都慢。
-- **结果表里的基线是引用的**。自己训练的基线只用在效率、鲁棒性和个例里：1 个种子，除 OLinear 外没有按数据集调参。
+- **单步速度**：在 GPU 上，变量少时每一步比测过的基线都慢。
+- **结果表里的基线是引用的**。自己训练的基线只用在效率、鲁棒性和个例里：1 个种子，除 OLinear 和 CMamba 外没有按数据集调参。
 - **不抗强噪声**：训练和选择都在干净数据上。Weather 上窗口加标准差 0.5 的噪声时，MSE 升高 199 %；5 % 的值跳变 ±5 个标准差时升高 924 %。六个基线里只有 OLinear 升得更多。
 - **开发时能看到测试误差**。配置按验证误差选择，但稳妥的做法是在没有参与开发的数据上再验证一次。
 - 模型读取时间戳（一天、一周中的位置），OLinear 不读。周历在辨识之后固定，周期改变时需要重新辨识（闭式，几秒到几分钟）。

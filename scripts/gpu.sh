@@ -1,10 +1,11 @@
 #!/bin/bash
 # The benchmark and all studies on a GPU.
 #
-#     DATA=dataset CODE=../baselines OLINEAR=../OLinear bash scripts/gpu.sh check          do this first
-#     DATA=dataset CODE=../baselines OLINEAR=../OLinear bash scripts/gpu.sh                everything, in the order of this list
-#     DATA=dataset CODE=../baselines OLINEAR=../OLinear bash scripts/gpu.sh cases tables   only these parts
-#     PRINT=1 bash scripts/gpu.sh ablation                                                 only prints the commands, runs nothing
+#     export DATA=dataset CODE=../baselines OLINEAR=../OLinear CMAMBA=../CMamba
+#     bash scripts/gpu.sh check                do this first
+#     bash scripts/gpu.sh                      everything, in the order of this list
+#     bash scripts/gpu.sh cases tables         only these parts
+#     PRINT=1 bash scripts/gpu.sh ablation     only prints the commands, runs nothing
 #
 # check         the GPU, the self checks, the data files, two training steps of every model
 # benchmark     T-Mamba on 13 data sets, 4 horizons, all seeds; robustness and cases use its weights
@@ -14,7 +15,7 @@
 # robustness    noise, missing values and spikes in the windows (after benchmark and baselines)
 # sensitivity   one hyperparameter changed at a time
 # lookback      windows of 48, 192, 336 and 720 steps, horizon 96 (those of 96 steps are in benchmark and baselines)
-# cases         forecasts of single variates (after benchmark and baselines)
+# cases         forecasts of single variates (after benchmark and baselines; models whose weights are gone are trained again)
 # extras        T-Mamba on synthetic series with known delays and on air pressure (downloads 320 MB), rolling origins, sensors of PEMS08
 # relations     where lag information belongs in S-Mamba; LIFT, a vector autoregression and OLinear on the series of `extras`
 # tables        prints what is there
@@ -22,6 +23,7 @@
 # Results that are there are not computed again, so after an interruption the same command continues.  Settings are environment variables:
 #
 # DATA, CODE, OLINEAR   the folders of --data_dir, --code and --olinear, relative to this repository
+# CMAMBA                that of --cmamba, a clone of github.com/zclzcl0223/CMamba (../CMamba)
 # LIFT                  a clone of github.com/SJTU-DMTai/LIFT (../LIFT), for `relations`
 # OUT                   folder for the results (results/gpu) and the weights (results/gpu/weights)
 # JOBS, THREADS         trainings at the same time (4) and CPU threads of each (1): the closed form of T-Mamba is computed on the CPU
@@ -29,13 +31,13 @@
 # DEVICE, PYTHON        cuda, python
 set -u
 cd "$(dirname "$0")/.." || exit 1
-DATA=${DATA:-dataset} CODE=${CODE:-../baselines} OLINEAR=${OLINEAR:-../OLinear} LIFT=${LIFT:-../LIFT} OUT=${OUT:-results/gpu}
+DATA=${DATA:-dataset} CODE=${CODE:-../baselines} OLINEAR=${OLINEAR:-../OLinear} CMAMBA=${CMAMBA:-../CMamba} LIFT=${LIFT:-../LIFT} OUT=${OUT:-results/gpu}
 JOBS=${JOBS:-4} THREADS=${THREADS:-1} SEEDS=${SEEDS:-0 1 2} DEVICE=${DEVICE:-cuda} PYTHON=${PYTHON:-python} PRINT=${PRINT:-}
 W=$OUT/weights FAILED=$(mktemp)
 trap 'rm -f "$FAILED"' EXIT
 WHERE=(--data_dir "$DATA" --device "$DEVICE") CPU=(--threads "$THREADS")
-BASE=("${WHERE[@]}" --code "$CODE" --olinear "$OLINEAR")
-MODELS="OLinear S-Mamba iTransformer TimeMixer PatchTST DLinear DLinear-raw"                       # DLinear: with normalized windows, DLinear-raw: the original
+BASE=("${WHERE[@]}" --code "$CODE" --olinear "$OLINEAR" --cmamba "$CMAMBA")
+MODELS="OLinear S-Mamba CMamba iTransformer TimeMixer PatchTST"
 TASKS="ETTm1:96 ETTm1:192 ETTm1:336 ETTm1:720 ETTm2:96 ETTm2:192 ETTm2:336 ETTm2:720 Weather:96"   # of the robustness study
 
 line() { local a s=; for a in "$@"; do [[ $a =~ ^[A-Za-z0-9_./:,=+-]+$ ]] && s+=" $a" || s+=" \"$a\""; done; echo "${s# }"; }     # a command as it can be typed
@@ -56,9 +58,10 @@ check() {
   try "$PYTHON" tests/test_tmamba.py
   try "$PYTHON" tests/test_studies.py
   try "$PYTHON" tests/test_relations.py
-  [[ $DEVICE != cuda* ]] || try "$PYTHON" -c "import torch, selective_scan_cuda, mamba_ssm    # S-Mamba: without them its errors are right, but not its time and memory"
+  [[ $DEVICE != cuda* ]] || try "$PYTHON" -c "import torch, selective_scan_cuda, mamba_ssm    # S-Mamba and CMamba: without them their errors are right, but not their time and memory"
   try "$PYTHON" -m tmamba.data --data_dir "$DATA"
   try "$PYTHON" -m tmamba.train --data ETTm1 --pred_len 96 "${WHERE[@]}" "${CPU[@]}" --epochs 1 --steps 2
+  [ -n "$PRINT" ] || [ -f "$CMAMBA/models/CMamba.py" ] || echo "no copy of github.com/zclzcl0223/CMamba in $CMAMBA, its runs will fail"
   for m in $MODELS; do try "$PYTHON" scripts/baselines.py $m --data ETTm1 --pred_len 96 "${BASE[@]}" "${CPU[@]}" --plan "epochs=1;steps=2"; done
 }
 
@@ -76,10 +79,10 @@ baselines() {
 
 efficiency() {
   measure() { try "$PYTHON" scripts/efficiency.py "$@" --pred_len 96 "${BASE[@]}" --threads 4 --skip 20 --steps 100; }
-  for pass in 1 2 3; do for d in ETTm1 Weather ECL; do for m in T-Mamba OLinear S-Mamba iTransformer TimeMixer PatchTST DLinear; do
+  for pass in 1 2 3; do for d in ETTm1 Weather ECL; do for m in T-Mamba $MODELS; do
     measure $m --data $d --times 3 --out "$OUT/efficiency.jsonl"
   done; done; done
-  for n in 10 25 50 100 200 400 862; do for m in T-Mamba OLinear S-Mamba iTransformer TimeMixer PatchTST; do
+  for n in 10 25 50 100 200 400 862; do for m in T-Mamba $MODELS; do
     measure $m --data Traffic --variates $n --times 1 --out "$OUT/scaling.jsonl"
   done; done
   for d in ETTm1 Weather ECL; do measure T-Mamba --data $d --parts --times 1 --out "$OUT/efficiency_parts.jsonl"; done
@@ -111,7 +114,6 @@ robustness() {
   done
   for m in T-Mamba $MODELS; do disturb $m Weather 96 0 --each "$OUT/robustness_variates.jsonl"; done                                    # errors of every variate
   disturb T-Mamba Weather 96 0 --same 1 2 --each "$OUT/robustness_variates.jsonl"                                                       # the same noise in two variates
-  disturb DLinear-raw Exchange 96 0 --each "$OUT/robustness_variates.jsonl"                                                             # for the case of Exchange
   for d in ETTm1 ETTm2 Weather; do disturb T-Mamba $d 96 0 --parts "$OUT/robustness_parts.jsonl"; done                                  # which part passes the noise on
   wait
 }
@@ -129,14 +131,22 @@ lookback() {
   for n in 48 192 336 720; do tmamba --data ETTm1 Weather ECL --horizons 1 --seq_len $n --seeds $SEEDS --out "$OUT/lookback.jsonl"; done
   for d in ETTm1 Weather; do for n in 48 192 336 720; do for m in $MODELS; do window start $m $d $n; done; done; done
   wait
-  for m in DLinear DLinear-raw S-Mamba iTransformer OLinear TimeMixer PatchTST; do for n in 48 192 336 720; do window try $m ECL $n; done; done      # one at a time: long windows of 321 variates need the memory
+  for m in $MODELS; do for n in 48 192 336 720; do window try $m ECL $n; done; done                # one at a time: long windows of 321 variates need the memory
 }
 
 cases() {
   for case in ETTm2:6 ETTm1:0 ECL:320 Exchange:7; do
     d=${case%:*} weights=()
-    for m in T-Mamba OLinear S-Mamba iTransformer DLinear; do weights+=("$m=$W/${m}_${d}_96_0.pt"); done
-    [ -f "$OUT/cases/$d.json" ] || try "$PYTHON" scripts/case_study.py --data $d --variate ${case#*:} --pred_len 96 "${BASE[@]}" "${CPU[@]}" --weights "${weights[@]}" --out "$OUT/cases/$d.json"
+    [ -n "$PRINT" ] || ! grep -qs '"CMamba"' "$OUT/cases/$d.json" || continue                      # it is there, with the present baselines
+    for m in T-Mamba OLinear S-Mamba CMamba iTransformer; do
+      weights+=("$m=$W/${m}_${d}_96_0.pt")
+      if [ -z "$PRINT" ] && [ ! -f "$W/${m}_${d}_96_0.pt" ]; then                                  # only its record is there: the weights are needed again
+        if [ $m = T-Mamba ]; then tmamba --data $d --horizons 1 --seeds 0 --out "$W/again.jsonl" --save_dir "$W"
+        else start "$PYTHON" scripts/baselines.py $m --data $d --pred_len 96 "${BASE[@]}" "${CPU[@]}" --out "$W/again.jsonl" --save "$W/${m}_${d}_96_0.pt"; fi
+      fi
+    done
+    wait
+    try "$PYTHON" scripts/case_study.py --data $d --variate ${case#*:} --pred_len 96 "${BASE[@]}" "${CPU[@]}" --weights "${weights[@]}" --out "$OUT/cases/$d.json"
   done
 }
 

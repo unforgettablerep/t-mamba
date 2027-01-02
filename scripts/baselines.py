@@ -5,20 +5,26 @@ The model classes are not part of this repository.  They are loaded from local c
     --code      a folder with src/model/{S_Mamba,iTransformer,TimeMixer,PatchTST,DLinear}.py and src/layers (the layout of the
                 Time-Series-Library with the package name src)
     --olinear   a clone of github.com/jackyue1994/OLinear
+    --cmamba    a clone of github.com/zclzcl0223/CMamba
 
     python scripts/baselines.py OLinear --data ETTm1 --pred_len 96 --data_dir dataset --olinear ../OLinear --out runs.jsonl --save w.pt
 
-Every model keeps its own loss, learning rate, schedule and early stopping.  DLinear gets windows with mean 0 and standard deviation 1.
-The other baselines normalize their windows themselves, the official DLinear does not: it is called DLinear-raw here.  OLinear-raw is OLinear
-without its normalization, for the air pressure, whose level carries information.  The Mamba layers of S-Mamba are those of the official
-package mamba_ssm with its CUDA kernel on a GPU.  On the CPU, where this package does not run, they are those of this file: the same
-parameters, start values and results, with a compiled scan (mamba1_cpu.cpp).  Weights fit both.
+Every model keeps its own loss, learning rate, schedule and early stopping, CMamba also the mixing of channels while it is trained.
+OLinear-raw is OLinear without its normalization, for the air pressure, whose level carries information.  The Mamba layers of S-Mamba are
+those of the official package mamba_ssm with its CUDA kernel on a GPU.  On the CPU, where this package does not run, they are those of this
+file: the same parameters, start values and results, with a compiled scan (mamba1_cpu.cpp).  Weights fit both.  CMamba has layers of its own.
+Their scan is done by the same two kernels, which find the same numbers as its PyTorch operators, faster and with less memory.
+
+DLinear and DLinear-raw are no longer part of the comparison, but can still be trained.  DLinear gets windows with mean 0 and standard
+deviation 1, as the other models give them to themselves.  DLinear-raw is the official one, without this normalization.
 """
 import argparse
+import contextlib
 import copy
 import ctypes
 import datetime
 import importlib
+import io
 import json
 import math
 import os
@@ -37,10 +43,10 @@ sys.path.insert(0, os.path.dirname(HERE))
 from tmamba.data import load                                             # noqa: E402
 from tmamba.model import TMamba                                          # noqa: E402
 
-NAMES = ("T-Mamba", "OLinear", "S-Mamba", "iTransformer", "TimeMixer", "PatchTST", "DLinear", "DLinear-raw", "OLinear-raw")
+NAMES = ("T-Mamba", "OLinear", "S-Mamba", "CMamba", "iTransformer", "TimeMixer", "PatchTST", "OLinear-raw", "DLinear", "DLinear-raw")
 START = dict(ETTh1="2016-07-01 00:00", ETTh2="2016-07-01 00:00", ETTm1="2016-07-01 00:00", ETTm2="2016-07-01 00:00", Weather="2020-01-01 00:10",
              ECL="2016-07-01 02:00", Traffic="2016-07-01 02:00", Exchange="1990-01-01 00:00")          # date of the first row
-WHERE = dict(code="", olinear="", cache="", device="cpu")                # local copies of the official code; folder for the bases of OLinear
+WHERE = dict(code="", olinear="", cmamba="", cache="", device="cpu")     # local copies of the official code; folder for the bases of OLinear
 
 
 # ---------------------------------------------------------------------------------------------------------------- Mamba-1 on the CPU
@@ -132,6 +138,20 @@ def mamba_ssm():
         except ImportError as e:
             return types.SimpleNamespace(Mamba=Mamba, missing=str(e))
     return types.SimpleNamespace(Mamba=Mamba)
+
+
+def compiled_scan():
+    """-> the scan as a function with the arguments of `plain_scan`: on a GPU the kernel of the official package, on the CPU the one of this file; None if it is missing"""
+    if not WHERE["device"].startswith("cuda"):
+        return KERNEL and Scan.apply
+    if hasattr(mamba_ssm(), "missing"):
+        return None
+    kernel = importlib.import_module("mamba_ssm.ops.selective_scan_interface").selective_scan_fn
+
+    def scan(u, dt, a, b, c):                                            # its time axis is the last one
+        u, dt, b, c = (v.transpose(1, 2).contiguous() for v in (u, dt, b, c))
+        return kernel(u, dt, a.T.contiguous(), b, c).transpose(1, 2)
+    return scan
 
 
 # ------------------------------------------------------------------------------------------------------------------------ the models
@@ -232,8 +252,20 @@ def olinear(data, name, raw=False, **options):
     return Baseline(model)
 
 
+def cmamba(data, **options):
+    net, encoder = borrow(WHERE["cmamba"], ("models", "layers"), "models.CMamba", "layers.CMambaEncoder")
+    scan = compiled_scan()
+    if scan:                                                             # its parallel scan in PyTorch operators finds the same numbers, but needs several times the time and the memory
+        encoder.MambaBlock.selective_scan = lambda self, x, dt, a, b, c, d: scan(x, dt, a.T.expand(-1, x.shape[-1]), b, c) + d * x
+    c = types.SimpleNamespace(task_name="long_term_forecast", seq_len=data.seq_len, pred_len=data.pred_len, enc_in=data.n_vars, c_out=data.n_vars, d_model=128, d_ff=128, d_state=16,
+                              dt_rank=32, dt_scale=1.0, dt_init="random", dt_min=0.001, dt_max=0.1, dt_init_floor=1e-4, bias=True, pscan=True, gddmlp=True, avg=True, max=True,
+                              head_dropout=options["dropout"], **options)
+    with contextlib.redirect_stdout(io.StringIO()):                      # it prints a line for every layer
+        return Baseline(net.Model(c))
+
+
 def recipe(name, data, data_name, large=None):
-    """-> (options of the model, options of its training).  OLinear: its official scripts.  The others: one setting, not tuned, with other layers, learning rate and batch size above 100 variables"""
+    """-> (options of the model, options of its training).  OLinear and CMamba: their official scripts.  The others: one setting, not tuned, with other layers, learning rate and batch size above 100 variables"""
     large = data.n_vars > 100 if large is None else large                # three layers there
     k = {96: 0, 192: 1, 336: 2, 720: 3}.get(data.pred_len, 0)
     train = dict(lr=1e-4, batch=16 if large else 32, epochs=10, patience=3, schedule="half", loss="mse")
@@ -255,6 +287,14 @@ def recipe(name, data, data_name, large=None):
         train.update(lr=lr, loss="weighted l1", batch=(64, 32, 64, 32)[k] if data_name == "Exchange" else 32, epochs={"Exchange": 1, "NOAA": 10}.get(data_name, 30),
                      patience=8 if data_name.startswith("ETT") else 5, schedule={"Weather": "slow", "ECL": "cosine", "Traffic": "cosine"}.get(data_name, "half"))
         return dict(d_model=width, e_layers=layers, dropout=dropout), train
+    if name == "CMamba":                                                 # its scripts: layers, dropout, learning rate and mixing by data set and horizon.  They have none for
+        known = "ETTh1" if data_name == "Exchange" else data_name         # Exchange: of its settings for the four ETT sets, that of ETTh1 has the lowest validation error there
+        layers, dropout, lr, mixing = {"ETTh1": ((3, 2, 3, 3)[k], 0.1, 5e-4, 1.0), "ETTh2": ((4, 4, 3, 3)[k], 0.1, (1e-4, 1e-4, 5e-4, 1e-4)[k], (1.0, 1.0, 3.0, 3.0)[k]),
+                                       "ETTm1": (4, 0.0, (5e-4, 5e-4, 1e-3, 1e-3)[k], 1.0), "ETTm2": ((4, 4, 3, 3)[k], (0.0, 0.0, 0.1, 0.0)[k], (1e-3, 1e-3, 1e-3, 1e-4)[k], 1.0),
+                                       "Weather": (3, 0.0, (1e-3, 1e-4, 1e-3, 1e-4)[k], 0.1), "ECL": (5, 0.0, (1e-3, 1e-3, 5e-4, 5e-4)[k], 1.0),
+                                       "Traffic": (4, 0.0, (1e-3, 2e-3, 2e-3, 2e-3)[k], (4.0, 1.0, 3.0, 1.0)[k])}[known]
+        train.update(lr=lr, loss="l1", batch=8 if data_name in ("ECL", "Traffic") else 64, epochs=100, patience=5 if data_name == "Traffic" else 3, schedule="slow", mixing=mixing)
+        return dict(e_layers=layers, dropout=dropout, reduction={"ECL": 4, "Traffic": 8}.get(data_name, 2)), train
     raise KeyError(name)
 
 
@@ -265,6 +305,8 @@ def build(name, data, data_name, large=None, **change):
     options = dict(recipe(name, data, data_name, large)[0], **change)
     if name.startswith("OLinear"):
         return olinear(data, data_name, raw=name == "OLinear-raw", **options)
+    if name == "CMamba":
+        return cmamba(data, **options)
     if "mamba_ssm" not in sys.modules:                                   # before the first model: importing one of them may import all
         sys.modules["mamba_ssm"] = mamba_ssm()
     if name == "S-Mamba" and hasattr(sys.modules["mamba_ssm"], "missing"):
@@ -301,6 +343,18 @@ def errors(model, data, starts, loss=None, device="cpu"):
     return total / len(starts)
 
 
+def objective(plan, horizon, device="cpu"):
+    """-> the loss of a forecast as a function of its error [B, H, N]"""
+    weight = torch.arange(1, horizon + 1, device=device).float().rsqrt()[:, None]
+    return {"mse": lambda e: e.square().mean(), "l1": lambda e: e.abs().mean(), "weighted l1": lambda e: (e.abs() * weight).mean()}[plan["loss"]]
+
+
+def mixed(x, y, size):
+    """the Channel Mixup of CMamba: every variate gets a random multiple of another one, the same in the window and in the future"""
+    other, part = torch.randperm(x.shape[2], device=x.device), size * torch.randn(len(x), 1, x.shape[2], device=x.device)
+    return x + part * x[:, :, other], y + part * y[:, :, other]
+
+
 def gradient(model, loss, x, t, y, parts=1):
     """The gradient of the mean loss of a batch.  A batch that does not fit into the memory of the GPU (PatchTST with long windows) is split
     into more parts; only batch normalization notices the difference -> number of parts"""
@@ -325,8 +379,7 @@ def train(name, data, data_name, seed=0, checkpoint="", device="cpu", **change):
     steps = min(plan.get("steps", len(starts)), len(starts) // size)
     one = torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=plan["lr"], epochs=epochs, steps_per_epoch=steps, pct_start=plan["rise"]) if plan["schedule"] == "onecycle" else None
     rate = {"half": lambda e: 0.5 ** max(e - 2, 0), "slow": lambda e: 0.9 ** max(e - 4, 0), "cosine": lambda e: 0.5 * (1 + math.cos(math.pi * max(e - 1, 0) / epochs))}.get(plan["schedule"])
-    weight = torch.arange(1, data.pred_len + 1, device=device).float().rsqrt()[:, None]
-    loss = (lambda e: e.square().mean()) if plan["loss"] == "mse" else (lambda e: (e.abs() * weight).mean())
+    loss = objective(plan, data.pred_len, device)
     stride = max(1, math.ceil(len(data.starts["val"]) * data.n_vars / 2e5))                            # as for T-Mamba
     best, epoch, bad, spent, begin, parts = (math.inf, 0, None), 0, 0, 0.0, time.time(), 1
     if checkpoint and os.path.exists(checkpoint):
@@ -341,6 +394,8 @@ def train(name, data, data_name, seed=0, checkpoint="", device="cpu", **change):
         order = rng.permutation(starts)[: steps * size]
         for k in range(steps):
             x, y, t = data.batch(order[k * size: (k + 1) * size], device)
+            if "mixing" in plan:
+                x, y = mixed(x, y, plan["mixing"])
             optimizer.zero_grad()
             parts = gradient(model, loss, x, t, y, parts)
             optimizer.step()
@@ -362,13 +417,14 @@ def places(parser):
     parser.add_argument("--data_dir", default="dataset")
     parser.add_argument("--code", default="", help="folder with src/model and src/layers of the baselines")
     parser.add_argument("--olinear", default="", help="clone of the official OLinear repository")
+    parser.add_argument("--cmamba", default="", help="clone of the official CMamba repository")
     parser.add_argument("--cache", default="", help="folder for the bases of OLinear")
     parser.add_argument("--threads", type=int, default=1)
     parser.add_argument("--device", default="cpu")
 
 
 def prepare(args):
-    WHERE.update(code=args.code, olinear=args.olinear, cache=args.cache, device=args.device)
+    WHERE.update(code=args.code, olinear=args.olinear, cmamba=args.cmamba, cache=args.cache, device=args.device)
     torch.set_num_threads(args.threads)
     torch.set_flush_denormal(True)
 

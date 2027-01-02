@@ -16,7 +16,7 @@ import time
 
 import numpy as np
 import torch
-from baselines import NAMES, build, mamba_ssm, places, prepare, recipe
+from baselines import NAMES, build, mamba_ssm, mixed, objective, places, prepare, recipe
 from tmamba.data import FILES, Series, find, read, splits
 from tmamba.train import update
 
@@ -106,7 +106,7 @@ def main():
     data = Series(x[:, : args.variates or None], clock, FILES[args.data][1], 96, args.pred_len, ends, overlap)
     del x
     label = args.name or args.model
-    if args.model == "S-Mamba" and hasattr(mamba_ssm(), "missing"):      # on a GPU without the kernel of the official package: this is not the speed of S-Mamba
+    if args.model in ("S-Mamba", "CMamba") and hasattr(mamba_ssm(), "missing"):      # on a GPU without the kernel of the official package: this is not their speed
         label += " (PyTorch)"
     if args.times and os.path.exists(args.out):
         with open(args.out) as f:
@@ -146,15 +146,17 @@ def main():
     if args.model == "T-Mamba":
         mean, rng = copy.deepcopy(model), np.random.default_rng(0)
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-5)
-    squared = args.model != "OLinear" and recipe(args.model, data, args.data)[1]["loss"] == "mse" if args.model != "T-Mamba" else False
+    plan = {} if args.model == "T-Mamba" else recipe(args.model, data, args.data)[1]
+    loss = plan and objective(plan, args.pred_len, device)
 
     def step(x, y, t):
         if args.model == "T-Mamba":
             sign = torch.from_numpy(rng.choice([-1, 1], (len(x), 1, 1), p=[0.1, 0.9])).to(x)
             return update(model, mean, optimizer, x, y, t, sign, weight, 0.99)
+        if "mixing" in plan:
+            x, y = mixed(x, y, plan["mixing"])
         optimizer.zero_grad()
-        e = model(x, t) - y
-        (e.square().mean() if squared else (e.abs() * weight[:, None]).mean()).backward()
+        loss(model(x, t) - y).backward()
         optimizer.step()
     record["train_ms"], record["train_quartiles"] = measure(step)
     record.update(train_mb=round(peak(device) - base), params=sum(p.numel() for p in model.parameters() if p.grad is not None))

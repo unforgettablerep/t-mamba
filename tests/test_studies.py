@@ -73,6 +73,52 @@ def test_official_mamba():
         assert worst < 1e-2, (d_model, d_state, worst)
 
 
+def test_compiled_scan():
+    """The scan that CMamba gets is the one of PyTorch operators with the same gradients, on the CPU and, if there is the official package with its kernel, on a GPU."""
+    devices = ["cpu"]
+    try:
+        import selective_scan_cuda                                       # noqa: F401
+        import mamba_ssm                                                 # noqa: F401
+        devices += ["cuda"] * torch.cuda.is_available()
+    except ImportError:
+        pass
+    torch.manual_seed(0)
+    u, dt, b, c = (torch.randn(5, 12, n) for n in (32, 32, 16, 16))
+    a = -torch.arange(1.0, 17)[:, None].expand(-1, 32)
+    for device in devices:
+        with mock.patch.dict(baselines.WHERE, device=device):
+            scan = baselines.compiled_scan()
+        if scan is None:
+            print("no C++ kernel: test_compiled_scan is skipped")
+            continue
+        results = []
+        for way in (scan, baselines.plain_scan):
+            inputs = [v.to(device).clone().requires_grad_() for v in (u, dt.abs() / 9, a, b, c)]
+            y = way(*inputs)
+            (y * torch.linspace(-1, 1, y.numel(), device=device).view_as(y)).sum().backward()
+            results.append([y.detach()] + [v.grad for v in inputs])
+        worst = max((p - q).abs().max().item() / q.abs().max().item() for p, q in zip(*results))
+        assert worst < (1e-5 if device == "cpu" else 1e-2), (device, worst)
+    official = types.ModuleType("mamba_ssm.ops.selective_scan_interface")                              # the axes that the official kernel wants: time is the last one
+    official.selective_scan_fn = lambda u, dt, a, b, c: baselines.plain_scan(*(v.transpose(1, 2) for v in (u, dt)), a.T, *(v.transpose(1, 2) for v in (b, c))).transpose(1, 2)
+    package = types.SimpleNamespace(Mamba=object)
+    with mock.patch.dict(sys.modules, {"mamba_ssm": package, "selective_scan_cuda": package, official.__name__: official}), mock.patch.dict(baselines.WHERE, device="cuda"):
+        assert torch.allclose(baselines.compiled_scan()(u, dt.abs() / 9, a, b, c), baselines.plain_scan(u, dt.abs() / 9, a, b, c), atol=1e-6)
+    with mock.patch.dict(sys.modules, mamba_ssm=None), mock.patch.dict(baselines.WHERE, device="cuda"):
+        assert baselines.compiled_scan() is None                         # then CMamba keeps its own
+
+
+def test_mixing():
+    """Channel Mixup adds the same multiple of the same other variate to the window and to the future of a variate, another multiple in every window."""
+    torch.manual_seed(0)
+    z = torch.randn(64, 30, 5)
+    x, y = baselines.mixed(z[:, :20], z[:, 20:], 0.5)
+    added = torch.cat([x, y], 1) - z
+    other = [max(range(5), key=lambda k: torch.nn.functional.cosine_similarity(added[0, :, n], z[0, :, k], 0).abs()) for n in range(5)]
+    part = (added * z[:, :, other]).sum(1) / z[:, :, other].square().sum(1)
+    assert sorted(other) == list(range(5)) and torch.allclose(added, part[:, None] * z[:, :, other], atol=1e-5) and abs(part.std() - 0.5) < 0.1
+
+
 def test_normalized_windows():
     """DLinear gets windows with mean 0 and standard deviation 1, so its forecast follows the level and the scale of a window; without the option the model sees the window as it is."""
     seen = []
